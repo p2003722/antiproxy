@@ -333,6 +333,18 @@ enum BridgeScripts {
           if (!tryTriggerAttachmentInCurrentFrame()) {
             broadcastToChildFrames(data);
           }
+        } else if (data.__agyCmd === 'removeAttachment') {
+          if (!tryRemoveAttachmentInCurrentFrame(data.index)) {
+            broadcastToChildFrames(data);
+          }
+        } else if (data.__agyCmd === 'openModelMenu') {
+          if (!tryReadModelOptionsInCurrentFrame()) {
+            broadcastToChildFrames(data);
+          }
+        } else if (data.__agyCmd === 'selectModel') {
+          if (!trySelectModelInCurrentFrame(data.modelName)) {
+            broadcastToChildFrames(data);
+          }
         } else if (data.__agyCmd === 'injectMessage') {
           const hit = tryInjectInCurrentFrame(data.text, data.autoSubmit);
           if (!hit) {
@@ -473,6 +485,238 @@ enum BridgeScripts {
         return true;
       };
 
+      // MARK: - 附件缩略图同步与原生删除
+
+      window.__agyThumbCache = window.__agyThumbCache || {};
+      window.__agyAttachmentRemoveHandlers = [];
+      let lastAttachmentsSignature = '';
+
+      function cacheThumbnailDataURL(srcUrl) {
+        if (!srcUrl || window.__agyThumbCache[srcUrl]) return;
+        if (srcUrl.startsWith('data:image/')) {
+          window.__agyThumbCache[srcUrl] = srcUrl;
+          return;
+        }
+        window.__agyThumbCache[srcUrl] = '__loading__';
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = function() {
+          try {
+            const maxDim = 96;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round((img.width || 64) * scale));
+            const h = Math.max(1, Math.round((img.height || 64) * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            window.__agyThumbCache[srcUrl] = canvas.toDataURL('image/jpeg', 0.78);
+            lastAttachmentsSignature = '';
+          } catch (_) {
+            window.__agyThumbCache[srcUrl] = '';
+          }
+        };
+        img.onerror = function() {
+          window.__agyThumbCache[srcUrl] = '';
+        };
+        img.src = srcUrl;
+      }
+
+      function scanAttachmentsInCurrentFrame() {
+        const inputEl = findComposerInputInCurrentFrame();
+        if (!inputEl) return;
+        const wrap = findComposerWrapper(inputEl);
+        if (!wrap) return;
+
+        const nodes = collectAllElementsDeep(wrap);
+        const items = [];
+        const handlers = [];
+        const seenSrc = new Set();
+
+        for (const el of nodes) {
+          if ((el.tagName || '').toUpperCase() === 'IMG') {
+            const src = el.currentSrc || el.src || '';
+            if (!src || seenSrc.has(src)) continue;
+            seenSrc.add(src);
+            cacheThumbnailDataURL(src);
+
+            // 查找紧邻该图片的移除按钮
+            let removeBtn = null;
+            let p = el.parentElement;
+            for (let d = 0; d < 4 && p && p !== wrap; d++) {
+              const btns = collectAllElementsDeep(p).filter(b => (b.tagName || '').toUpperCase() === 'BUTTON');
+              if (btns.length > 0) {
+                removeBtn = btns[btns.length - 1];
+                break;
+              }
+              p = p.parentElement;
+            }
+            const idx = handlers.length;
+            handlers.push(removeBtn || el);
+            const cached = window.__agyThumbCache[src];
+            items.push({
+              id: 'img_' + idx + '_' + src.slice(-16),
+              name: el.getAttribute('alt') || '图片',
+              isImage: true,
+              thumbnail: (cached && cached !== '__loading__') ? cached : ''
+            });
+          }
+        }
+
+        window.__agyAttachmentRemoveHandlers = handlers;
+        const sig = JSON.stringify(items);
+        if (sig !== lastAttachmentsSignature) {
+          lastAttachmentsSignature = sig;
+          window.webkit?.messageHandlers?.agyBridge?.postMessage({
+            type: 'attachmentsUpdate',
+            frameId: window.__agyFrameId,
+            items: items
+          });
+        }
+      }
+
+      function tryRemoveAttachmentInCurrentFrame(index) {
+        const target = window.__agyAttachmentRemoveHandlers && window.__agyAttachmentRemoveHandlers[index];
+        if (!target) return false;
+        if ((target.tagName || '').toUpperCase() === 'BUTTON') {
+          target.click();
+        } else if (target.parentElement) {
+          const btn = target.parentElement.querySelector('button');
+          if (btn) btn.click();
+        }
+        lastAttachmentsSignature = '';
+        setTimeout(scanAttachmentsInCurrentFrame, 120);
+        return true;
+      }
+
+      window.__agyRemoveAttachment = function(index) {
+        if (tryRemoveAttachmentInCurrentFrame(index)) return true;
+        broadcastToChildFrames({ __agyCmd: 'removeAttachment', index: index });
+        return true;
+      };
+
+      // MARK: - 模型名称同步与原生菜单切换
+
+      let lastReportedModelName = '';
+      function findModelButtonInWrapper(wrap) {
+        if (!wrap) return null;
+        const buttons = collectAllElementsDeep(wrap).filter(el => (el.tagName || '').toUpperCase() === 'BUTTON');
+        for (const btn of buttons) {
+          const txt = (btn.innerText || btn.textContent || '').trim();
+          const lower = txt.toLowerCase();
+          if (lower.includes('gemini') || lower.includes('claude') || lower.includes('gpt') || lower.includes('hydrogen') || lower.includes('carbon') || lower.includes('flash') || lower.includes('pro')) {
+            return btn;
+          }
+        }
+        return null;
+      }
+
+      function syncModelNameInCurrentFrame() {
+        const inputEl = findComposerInputInCurrentFrame();
+        if (!inputEl) return;
+        const wrap = findComposerWrapper(inputEl);
+        const btn = findModelButtonInWrapper(wrap);
+        if (!btn) return;
+        const modelName = (btn.innerText || btn.textContent || '').replace(/\s+/g, ' ').trim();
+        if (modelName && modelName !== lastReportedModelName) {
+          lastReportedModelName = modelName;
+          window.webkit?.messageHandlers?.agyBridge?.postMessage({
+            type: 'modelState',
+            modelName: modelName
+          });
+        }
+      }
+
+      function collectVisibleMenuItems() {
+        const candidates = collectAllElementsDeep(document).filter(el => {
+          const role = (el.getAttribute && el.getAttribute('role')) || '';
+          const tag = (el.tagName || '').toUpperCase();
+          if (role === 'menuitem' || role === 'option' || role === 'menuitemradio') return true;
+          if (tag === 'BUTTON' || tag === 'LI' || tag === 'DIV') {
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 90 && rect.height >= 24 && rect.height <= 64) {
+              const txt = (el.innerText || '').trim();
+              const lower = txt.toLowerCase();
+              if ((lower.includes('gemini') || lower.includes('claude') || lower.includes('gpt')) && !txt.includes('\n\n')) {
+                return true;
+              }
+            }
+          }
+          return false;
+        });
+
+        const names = [];
+        const map = {};
+        for (const el of candidates) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const label = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!label || label.length > 60 || label === lastReportedModelName) continue;
+          if (!map[label]) {
+            map[label] = el;
+            names.push(label);
+          }
+        }
+        window.__agyModelOptionNodes = map;
+        return names;
+      }
+
+      function tryReadModelOptionsInCurrentFrame() {
+        const inputEl = findComposerInputInCurrentFrame();
+        if (!inputEl) return false;
+        const wrap = findComposerWrapper(inputEl);
+        const btn = findModelButtonInWrapper(wrap);
+        if (!btn) return false;
+
+        btn.click();
+        setTimeout(() => {
+          const options = collectVisibleMenuItems();
+          window.webkit?.messageHandlers?.agyBridge?.postMessage({
+            type: 'modelOptions',
+            options: options
+          });
+        }, 120);
+        return true;
+      }
+
+      function trySelectModelInCurrentFrame(modelName) {
+        let target = window.__agyModelOptionNodes && window.__agyModelOptionNodes[modelName];
+        if (!target || !target.isConnected) {
+          const inputEl = findComposerInputInCurrentFrame();
+          const wrap = findComposerWrapper(inputEl);
+          const btn = findModelButtonInWrapper(wrap);
+          if (btn) {
+            btn.click();
+            setTimeout(() => {
+              collectVisibleMenuItems();
+              const node = window.__agyModelOptionNodes && window.__agyModelOptionNodes[modelName];
+              if (node) {
+                node.click();
+                setTimeout(syncModelNameInCurrentFrame, 150);
+              }
+            }, 120);
+            return true;
+          }
+          return false;
+        }
+        target.click();
+        setTimeout(syncModelNameInCurrentFrame, 150);
+        return true;
+      }
+
+      window.__agyOpenModelMenu = function() {
+        if (tryReadModelOptionsInCurrentFrame()) return true;
+        broadcastToChildFrames({ __agyCmd: 'openModelMenu' });
+        return true;
+      };
+
+      window.__agySelectModel = function(modelName) {
+        if (trySelectModelInCurrentFrame(modelName)) return true;
+        broadcastToChildFrames({ __agyCmd: 'selectModel', modelName: modelName });
+        return true;
+      };
+
       window.__agyScrollToApprovalOrBottom = function() {
         if (window.__agyLastApprovalElement) {
           window.__agyLastApprovalElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -496,10 +740,11 @@ enum BridgeScripts {
           const txt = (el.innerText || el.textContent || '').trim();
           if (!txt || txt.length > 64 || txt.includes('\n')) continue;
 
-          // 左下角设备选择器按钮特征：位于左侧栏底部，形如 hostname-xxx
+          // 左下角设备选择器按钮特征：位于左侧栏底部且必须含连字符（如 mac-mini-xxx），严格排除模型档位词 (High/Medium/Low/Turbo)
           if (!hostLabel && rect.left < 240 && rect.bottom > window.innerHeight - 90 && rect.height <= 44) {
             const lower = txt.toLowerCase();
-            if (lower !== 'settings' && !lower.includes('conversation') && !lower.includes('customization') && /^[a-z0-9][a-z0-9._-]{3,}$/i.test(txt)) {
+            const modelWords = ['high', 'medium', 'low', 'turbo', 'fast', 'gemini', 'claude', 'settings'];
+            if (txt.includes('-') && !modelWords.includes(lower) && /^[a-z0-9][a-z0-9._-]{4,}$/i.test(txt)) {
               hostLabel = txt;
             }
           }
@@ -552,6 +797,8 @@ enum BridgeScripts {
         }
 
         detectRemoteHostMetadata();
+        scanAttachmentsInCurrentFrame();
+        syncModelNameInCurrentFrame();
 
         const approvalKeywords = ['approve', 'allow', 'proceed', 'accept', 'run command', '允许', '批准', '同意执行'];
         const allNodes = collectAllElementsDeep(document);

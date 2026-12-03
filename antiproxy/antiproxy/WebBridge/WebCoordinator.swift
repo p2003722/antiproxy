@@ -278,6 +278,23 @@ final class WebCoordinator: NSObject {
         webView?.evaluateJavaScript("window.__agyTriggerAttachment && window.__agyTriggerAttachment();", completionHandler: nil)
     }
 
+    /// 删除网页输入区中指定索引的待发送附件
+    func removeAttachment(at index: Int) {
+        webView?.evaluateJavaScript("window.__agyRemoveAttachment && window.__agyRemoveAttachment(\(index));", completionHandler: nil)
+    }
+
+    /// 探测网页当前可用的模型选项列表
+    func refreshModelOptions() {
+        webView?.evaluateJavaScript("window.__agyOpenModelMenu && window.__agyOpenModelMenu();", completionHandler: nil)
+    }
+
+    /// 切换远端对话使用的模型
+    func selectModel(_ modelName: String) {
+        guard let jsonData = try? JSONEncoder().encode(modelName),
+              let escapedLiteral = String(data: jsonData, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.__agySelectModel && window.__agySelectModel(\(escapedLiteral));", completionHandler: nil)
+    }
+
     /// 滚动至待审批按钮或对话最底部
     func scrollToApprovalOrBottom() {
         webView?.evaluateJavaScript("window.__agyScrollToApprovalOrBottom && window.__agyScrollToApprovalOrBottom();", completionHandler: nil)
@@ -363,6 +380,33 @@ extension WebCoordinator: WKNavigationDelegate, WKUIDelegate, WKScriptMessageHan
                 framesWithComposer.remove(frameId)
             }
             appState?.hasDetectedRemoteInput = !framesWithComposer.isEmpty
+            if present && (appState?.availableModels.isEmpty ?? true) {
+                refreshModelOptions()
+            }
+        case "attachmentsUpdate":
+            if let rawItems = body["items"] as? [[String: Any]] {
+                let parsed = rawItems.compactMap { item -> RemoteAttachment? in
+                    guard let id = item["id"] as? String else { return nil }
+                    let name = item["name"] as? String ?? "附件"
+                    let isImage = item["isImage"] as? Bool ?? true
+                    let thumb = item["thumbnail"] as? String
+                    return RemoteAttachment(
+                        id: id,
+                        name: name,
+                        isImage: isImage,
+                        thumbnailDataURL: (thumb?.isEmpty == false) ? thumb : nil
+                    )
+                }
+                appState?.pendingAttachments = parsed
+            }
+        case "modelState":
+            if let modelName = body["modelName"] as? String, !modelName.isEmpty {
+                appState?.activeModelName = modelName
+            }
+        case "modelOptions":
+            if let options = body["options"] as? [String], !options.isEmpty {
+                appState?.availableModels = options
+            }
         case "approvalState":
             let pending = body["pending"] as? Bool ?? false
             let hint = body["hint"] as? String ?? "待确认操作"

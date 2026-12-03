@@ -140,6 +140,12 @@ final class AppState {
     var isOnAuthPage: Bool = false
     /// 网页中是否实际存在可用的对话输入框（仅检测到输入框时才显示底部自定义输入岛）
     var hasDetectedRemoteInput: Bool = false
+    /// 当前网页输入框中已添加的待发送图片/文件附件
+    var pendingAttachments: [RemoteAttachment] = []
+    /// 当前网页选中的模型名称（如 Gemini 4 Hydrogen Medium）
+    var activeModelName: String = ""
+    /// 从网页模型选择菜单中读取出的可选模型列表
+    var availableModels: [String] = []
     var hasPendingApproval: Bool = false
     var pendingApprovalHint: String = ""
     var toastMessage: String?
@@ -152,7 +158,8 @@ final class AppState {
 
     init() {
         let defaults = UserDefaults.standard
-        let loadedDevices = Self.loadCodable([RememberedDevice].self, forKey: StorageKeys.rememberedDevices) ?? []
+        let loadedDevices = (Self.loadCodable([RememberedDevice].self, forKey: StorageKeys.rememberedDevices) ?? [])
+            .filter { !["High", "Medium", "Low", "Turbo", "Fast"].contains($0.displayName) }
         self.rememberedDevices = loadedDevices
         self.proxyConfig = Self.loadCodable(ProxyConfig.self, forKey: StorageKeys.proxyConfig) ?? ProxyConfig()
         self.cachedNodes = Self.loadCodable([ProxyConfig].self, forKey: StorageKeys.cachedNodes) ?? []

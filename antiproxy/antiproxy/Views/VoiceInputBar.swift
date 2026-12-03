@@ -5,7 +5,7 @@ import UIKit
 import AppKit
 #endif
 
-/// 悬浮收敛式双模输入岛（移动端遵循 44pt 拇指触控标准与无裁切横向滚动边距，桌面端自动收敛宽度）
+/// 悬浮收敛式双模输入岛（支持附件缩略图预览与删除、远端模型切换、快捷指令与微信手感对讲输入）
 struct VoiceInputBar: View {
     @Bindable var appState: AppState
     let voiceController: VoiceInputController
@@ -33,9 +33,25 @@ struct VoiceInputBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            // 1. 极简快捷指令微标签（直达视口边缘无硬裁切）
+            // 0. 附件缩略图预览条（当检测到网页已选图片/文件时自动浮现，支持点击右上角 × 删除）
+            if !appState.pendingAttachments.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(appState.pendingAttachments.enumerated()), id: \.element.id) { index, item in
+                            attachmentThumbnailView(item: item, index: index)
+                        }
+                    }
+                }
+                .contentMargins(.horizontal, 14, for: .scrollContent)
+                .scrollIndicators(.hidden)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // 1. 极简快捷指令 + 远端模型切换微标签
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
+                    modelSwitcherCapsule
+
                     ForEach(QuickSlashCommand.presets) { cmd in
                         Button {
                             handleQuickCommand(cmd)
@@ -165,6 +181,7 @@ struct VoiceInputBar: View {
         }
         .frame(maxWidth: 660)
         .padding(.bottom, 6)
+        .animation(.spring(response: 0.25, dampingFraction: 0.84), value: appState.pendingAttachments)
         .sensoryFeedback(.impact(weight: .medium), trigger: pressStartFeedbackTrigger)
         .sensoryFeedback(.warning, trigger: voiceController.isCancellingBySlideUp) { _, isCancelling in
             isCancelling
@@ -176,6 +193,136 @@ struct VoiceInputBar: View {
             }
         }
     }
+
+    // MARK: - 附件缩略图预览与删除卡片
+
+    private func attachmentThumbnailView(item: RemoteAttachment, index: Int) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let dataURL = item.thumbnailDataURL, let img = decodeDataURLImage(dataURL) {
+                    img
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: item.isImage ? "photo" : "doc")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.secondary)
+                        Text(item.name)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.regularMaterial)
+                }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(.rect(cornerRadius: 12))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
+            }
+
+            Button {
+                coordinator.removeAttachment(at: index)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Color.black.opacity(0.75), in: .circle)
+                    .overlay {
+                        Circle().strokeBorder(.white.opacity(0.3), lineWidth: 0.5)
+                    }
+            }
+            .offset(x: 5, y: -5)
+            .accessibilityLabel("移除附件")
+        }
+        .padding(.top, 6)
+        .padding(.trailing, 5)
+    }
+
+    // MARK: - 模型切换胶囊菜单
+
+    private var modelSwitcherCapsule: some View {
+        let modelOptions = appState.availableModels.isEmpty ? defaultFallbackModels : appState.availableModels
+        let displayModel = appState.activeModelName.isEmpty ? "模型" : shortenModelName(appState.activeModelName)
+
+        return Menu {
+            Section("选择远端对话模型") {
+                ForEach(modelOptions, id: \.self) { option in
+                    Button {
+                        appState.activeModelName = option
+                        coordinator.selectModel(option)
+                    } label: {
+                        if option == appState.activeModelName {
+                            Label(option, systemImage: "checkmark")
+                        } else {
+                            Text(option)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    coordinator.refreshModelOptions()
+                } label: {
+                    Label("刷新网页可用模型列表", systemImage: "arrow.clockwise")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(displayModel)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5.5)
+            .background(.regularMaterial, in: .capsule)
+            .overlay {
+                Capsule()
+                    .strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
+            }
+        }
+    }
+
+    private var defaultFallbackModels: [String] {
+        [
+            "Gemini 4 Hydrogen Medium",
+            "Gemini 4 Carbon High",
+            "Gemini 4 Flash",
+            "Gemini 4 Pro"
+        ]
+    }
+
+    private func shortenModelName(_ raw: String) -> String {
+        raw.replacingOccurrences(of: "Gemini 4 ", with: "")
+    }
+
+    private func decodeDataURLImage(_ dataURL: String) -> Image? {
+        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
+        let base64 = String(dataURL[dataURL.index(after: comma)...])
+        guard let data = Data(base64Encoded: base64) else { return nil }
+        #if canImport(UIKit)
+        guard let uiImage = UIImage(data: data) else { return nil }
+        return Image(uiImage: uiImage)
+        #elseif canImport(AppKit)
+        guard let nsImage = NSImage(data: data) else { return nil }
+        return Image(nsImage: nsImage)
+        #else
+        return nil
+        #endif
+    }
+
+    // MARK: - 微信级按住说话触控条
 
     private var holdToTalkSurface: some View {
         let recording = voiceController.isRecording

@@ -29,6 +29,15 @@ nonisolated struct RememberedDevice: Codable, Identifiable, Equatable, Hashable,
     }
 }
 
+/// 网页输入区已选中的待发送附件（图片缩略图或文件）
+nonisolated struct RemoteAttachment: Identifiable, Equatable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let isImage: Bool
+    /// 图片 DataURL（如 data:image/png;base64,...）用于在原生界面渲染缩略图
+    let thumbnailDataURL: String?
+}
+
 /// 底部快捷操作指令微标签定义
 nonisolated struct QuickSlashCommand: Identifiable, Hashable, Sendable {
     let id: String

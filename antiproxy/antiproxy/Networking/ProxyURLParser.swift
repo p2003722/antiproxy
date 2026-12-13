@@ -21,7 +21,7 @@ nonisolated enum ProxyURLParser {
 
     static func isLikelyHongKongNode(_ name: String) -> Bool {
         let lower = name.lowercased()
-        return lower.contains("香港") || lower.contains("hk") || lower.contains("hong kong") || lower.contains("hongkong")
+        return lower.contains("香港") || lower.contains("hk") || lower.contains("hong kong") || lower.contains("hongkong") || name.contains("\u{1F1ED}\u{1F1F0}")
     }
 
     static func isRecommendedGeminiRegion(_ name: String) -> Bool {
@@ -31,7 +31,8 @@ nonisolated enum ProxyURLParser {
             "日本", "东京", "大阪", "jp", "japan",
             "新加坡", "狮城", "sg", "singapore",
             "台湾", "台北", "彰化", "tw", "taiwan",
-            "gemini", "ai"
+            "gemini", "ai",
+            "\u{1F1FA}\u{1F1F8}", "\u{1F1EF}\u{1F1F5}", "\u{1F1F8}\u{1F1EC}", "\u{1F1F9}\u{1F1FC}"
         ]
         return keywords.contains { lower.contains($0) }
     }
@@ -209,11 +210,18 @@ nonisolated enum ProxyURLParser {
         var braceDepth = 0
         var inQuotes = false
         var quoteChar: Character = "\""
+        var escaped = false
 
         for ch in inner {
             if inQuotes {
                 current.append(ch)
-                if ch == quoteChar { inQuotes = false }
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" && quoteChar == "\"" {
+                    escaped = true
+                } else if ch == quoteChar {
+                    inQuotes = false
+                }
             } else if ch == "\"" || ch == "'" {
                 inQuotes = true
                 quoteChar = ch
@@ -244,7 +252,7 @@ nonisolated enum ProxyURLParser {
                     out["\(key).\(sk)"] = sv
                 }
             } else {
-                out[key] = rawVal.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                out[key] = stripSurroundingQuotes(rawVal)
             }
         }
         return out
@@ -256,7 +264,8 @@ nonisolated enum ProxyURLParser {
               let portStr = kv["port"], let port = UInt16(portStr) else {
             return nil
         }
-        let name = kv["name"] ?? server
+        let decodedName = decodeNodeNameEscapes(kv["name"] ?? "")
+        let name = decodedName.isEmpty ? server : decodedName
         let network = (kv["network"] ?? "tcp").lowercased()
         let fingerprint = kv["client-fingerprint"] ?? kv["fingerprint"] ?? "chrome"
         let sni = kv["servername"] ?? kv["sni"] ?? server
@@ -380,8 +389,210 @@ nonisolated enum ProxyURLParser {
         if !val.hasPrefix("\"") && !val.hasPrefix("'"), let hashIdx = val.range(of: " #") {
             val = String(val[..<hashIdx.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
-        val = val.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        val = stripSurroundingQuotes(val)
         return (key, val)
+    }
+
+    /// 剥离 YAML 首尾配对引号并解码双引号字符串中的转义序列
+    private static func stripSurroundingQuotes(_ text: String) -> String {
+        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.count >= 2 && s.hasPrefix("\"") && s.hasSuffix("\"") {
+            let inner = String(s.dropFirst().dropLast())
+            return unescapeYAMLDoubleQuoted(inner)
+        }
+        if s.count >= 2 && s.hasPrefix("'") && s.hasSuffix("'") {
+            let inner = String(s.dropFirst().dropLast())
+            return inner.replacingOccurrences(of: "''", with: "'")
+        }
+        return s
+    }
+
+    /// 统一解码节点名称中的 Emoji / Unicode 转义（\UXXXXXXXX、\\UXXXXXXXX、\u{...}、\uXXXX 成对代理项、HTML 数字实体）
+    static func decodeNodeNameEscapes(_ text: String) -> String {
+        guard text.contains("\\") || text.contains("&#") else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var out: [Unicode.Scalar] = []
+        out.reserveCapacity(scalars.count)
+        var i = 0
+        while i < scalars.count {
+            let sc = scalars[i]
+            if sc == Unicode.Scalar(92) { // '\\'
+                if let match = matchBackslashUnicode(scalars, at: i, allowHexByte: false, allowDoubleSlash: true) {
+                    out.append(match.scalar)
+                    i += match.consumed
+                    continue
+                }
+            } else if sc == Unicode.Scalar(38), i + 3 < scalars.count, scalars[i + 1] == Unicode.Scalar(35) { // "&#"
+                if let match = matchHtmlNumericEntity(scalars, at: i) {
+                    out.append(match.scalar)
+                    i += match.consumed
+                    continue
+                }
+            }
+            out.append(sc)
+            i += 1
+        }
+        return String(String.UnicodeScalarView(out))
+    }
+
+    private static func unescapeYAMLDoubleQuoted(_ text: String) -> String {
+        guard text.contains("\\") else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var out: [Unicode.Scalar] = []
+        out.reserveCapacity(scalars.count)
+        var i = 0
+        while i < scalars.count {
+            let sc = scalars[i]
+            if sc == Unicode.Scalar(92), i + 1 < scalars.count { // '\\'
+                if let match = matchBackslashUnicode(scalars, at: i, allowHexByte: true, allowDoubleSlash: false) {
+                    out.append(match.scalar)
+                    i += match.consumed
+                    continue
+                }
+                let esc = scalars[i + 1]
+                switch esc.value {
+                case 34: out.append(Unicode.Scalar(34)!)  // '"'
+                case 92: out.append(Unicode.Scalar(92)!)  // '\\'
+                case 47: out.append(Unicode.Scalar(47)!)  // '/'
+                case 110: out.append(Unicode.Scalar(10)!) // '\n'
+                case 114: out.append(Unicode.Scalar(13)!) // '\r'
+                case 116: out.append(Unicode.Scalar(9)!)  // '\t'
+                default:
+                    out.append(sc)
+                    out.append(esc)
+                }
+                i += 2
+            } else {
+                out.append(sc)
+                i += 1
+            }
+        }
+        return String(String.UnicodeScalarView(out))
+    }
+
+    private static func parseHexUInt32(_ scalars: [Unicode.Scalar], start: Int, count: Int) -> UInt32? {
+        guard start >= 0, count > 0, start + count <= scalars.count else { return nil }
+        var val: UInt32 = 0
+        for idx in start..<(start + count) {
+            let v = scalars[idx].value
+            let digit: UInt32
+            if v >= 48 && v <= 57 {
+                digit = v - 48
+            } else if v >= 65 && v <= 70 {
+                digit = v - 55
+            } else if v >= 97 && v <= 102 {
+                digit = v - 87
+            } else {
+                return nil
+            }
+            val = (val << 4) | digit
+        }
+        return val
+    }
+
+    private static func matchBackslashUnicode(
+        _ scalars: [Unicode.Scalar],
+        at backslashIndex: Int,
+        allowHexByte: Bool,
+        allowDoubleSlash: Bool
+    ) -> (scalar: Unicode.Scalar, consumed: Int)? {
+        var prefixLen = 1
+        if allowDoubleSlash, backslashIndex + 1 < scalars.count, scalars[backslashIndex + 1].value == 92 {
+            prefixLen = 2
+        }
+        let tagIdx = backslashIndex + prefixLen
+        guard tagIdx < scalars.count else { return nil }
+        let tagVal = scalars[tagIdx].value
+
+        if tagVal == 85 { // 'U'
+            guard let cp = parseHexUInt32(scalars, start: tagIdx + 1, count: 8),
+                  let scalar = Unicode.Scalar(cp) else { return nil }
+            return (scalar, prefixLen + 9)
+        }
+
+        if tagVal == 117 { // 'u'
+            if tagIdx + 1 < scalars.count, scalars[tagIdx + 1].value == 123 { // '{'
+                var closeIdx = tagIdx + 2
+                while closeIdx < scalars.count && closeIdx - (tagIdx + 2) <= 6 {
+                    if scalars[closeIdx].value == 125 { break } // '}'
+                    closeIdx += 1
+                }
+                let hexLen = closeIdx - (tagIdx + 2)
+                guard closeIdx < scalars.count,
+                      scalars[closeIdx].value == 125,
+                      hexLen >= 1, hexLen <= 6,
+                      let cp = parseHexUInt32(scalars, start: tagIdx + 2, count: hexLen),
+                      let scalar = Unicode.Scalar(cp) else { return nil }
+                return (scalar, closeIdx - backslashIndex + 1)
+            }
+
+            guard let unit1 = parseHexUInt32(scalars, start: tagIdx + 1, count: 4) else { return nil }
+            let singleLen = prefixLen + 5
+            if unit1 >= 0xD800 && unit1 <= 0xDBFF {
+                let nextIdx = backslashIndex + singleLen
+                let nextPrefix: Int
+                if allowDoubleSlash, nextIdx + 1 < scalars.count, scalars[nextIdx].value == 92, scalars[nextIdx + 1].value == 92 {
+                    nextPrefix = 2
+                } else if nextIdx < scalars.count, scalars[nextIdx].value == 92 {
+                    nextPrefix = 1
+                } else {
+                    nextPrefix = 0
+                }
+                guard nextPrefix > 0,
+                      nextIdx + nextPrefix < scalars.count,
+                      scalars[nextIdx + nextPrefix].value == 117,
+                      let unit2 = parseHexUInt32(scalars, start: nextIdx + nextPrefix + 1, count: 4),
+                      unit2 >= 0xDC00 && unit2 <= 0xDFFF else { return nil }
+                let cp = 0x10000 + ((unit1 - 0xD800) << 10) + (unit2 - 0xDC00)
+                guard let scalar = Unicode.Scalar(cp) else { return nil }
+                return (scalar, singleLen + nextPrefix + 5)
+            }
+            guard let scalar = Unicode.Scalar(unit1) else { return nil }
+            return (scalar, singleLen)
+        }
+
+        if tagVal == 120, allowHexByte { // 'x'
+            guard let code = parseHexUInt32(scalars, start: tagIdx + 1, count: 2),
+                  let scalar = Unicode.Scalar(code) else { return nil }
+            return (scalar, prefixLen + 3)
+        }
+
+        return nil
+    }
+
+    private static func matchHtmlNumericEntity(_ scalars: [Unicode.Scalar], at ampIdx: Int) -> (scalar: Unicode.Scalar, consumed: Int)? {
+        var semiIdx = ampIdx + 2
+        while semiIdx < scalars.count && semiIdx - ampIdx <= 12 {
+            if scalars[semiIdx].value == 59 { break } // ';'
+            semiIdx += 1
+        }
+        guard semiIdx < scalars.count, scalars[semiIdx].value == 59, semiIdx > ampIdx + 2 else { return nil }
+
+        let bodyStart = ampIdx + 2
+        let cp: UInt32?
+        if scalars[bodyStart].value == 120 || scalars[bodyStart].value == 88 { // 'x' / 'X'
+            let hexLen = semiIdx - (bodyStart + 1)
+            cp = (hexLen >= 1 && hexLen <= 6) ? parseHexUInt32(scalars, start: bodyStart + 1, count: hexLen) : nil
+        } else {
+            var acc: UInt32 = 0
+            var valid = true
+            for idx in bodyStart..<semiIdx {
+                let v = scalars[idx].value
+                if v < 48 || v > 57 {
+                    valid = false
+                    break
+                }
+                if acc > 0x10FFFF {
+                    valid = false
+                    break
+                }
+                acc = acc * 10 + (v - 48)
+            }
+            cp = valid ? acc : nil
+        }
+
+        guard let value = cp, value > 0, let scalar = Unicode.Scalar(value) else { return nil }
+        return (scalar, semiIdx - ampIdx + 1)
     }
 
     // MARK: - 单条 URI 解析（vless / vmess / trojan / ss / https / socks5）
@@ -394,7 +605,8 @@ nonisolated enum ProxyURLParser {
         let queryDict = queryMap(from: comps.queryItems)
         let port = UInt16(comps.port ?? 443)
         let uuid = comps.user?.removingPercentEncoding ?? ""
-        let remark = comps.fragment?.removingPercentEncoding ?? host
+        let decodedRemark = decodeNodeNameEscapes(comps.fragment?.removingPercentEncoding ?? comps.fragment ?? "")
+        let remark = decodedRemark.isEmpty ? host : decodedRemark
         let network = (queryDict["type"] ?? "tcp").lowercased()
         let security = (queryDict["security"] ?? "tls").lowercased()
         let sni = queryDict["sni"] ?? host
@@ -443,7 +655,8 @@ nonisolated enum ProxyURLParser {
             portInt = 443
         }
         let id = dict["id"] as? String ?? ""
-        let ps = dict["ps"] as? String ?? add
+        let psRaw = decodeNodeNameEscapes(dict["ps"] as? String ?? "")
+        let ps = psRaw.isEmpty ? add : psRaw
         let net = (dict["net"] as? String ?? "tcp").lowercased()
         let tls = (dict["tls"] as? String ?? "").lowercased()
         let sni = (dict["sni"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? (dict["host"] as? String) ?? add
@@ -475,7 +688,8 @@ nonisolated enum ProxyURLParser {
         let queryDict = queryMap(from: comps.queryItems)
         let port = UInt16(comps.port ?? 443)
         let password = comps.user?.removingPercentEncoding ?? ""
-        let remark = comps.fragment?.removingPercentEncoding ?? host
+        let decodedRemark = decodeNodeNameEscapes(comps.fragment?.removingPercentEncoding ?? comps.fragment ?? "")
+        let remark = decodedRemark.isEmpty ? host : decodedRemark
         let network = (queryDict["type"] ?? "tcp").lowercased()
         let security = (queryDict["security"] ?? "tls").lowercased()
         let sni = queryDict["sni"] ?? queryDict["peer"] ?? host
@@ -553,8 +767,9 @@ nonisolated enum ProxyURLParser {
             throw ParseError.unsupportedScheme("ss 算法 \(method)")
         }
 
+        let cleanedRemark = decodeNodeNameEscapes(remark)
         return ProxyConfig(
-            name: remark.isEmpty ? host : remark,
+            name: cleanedRemark.isEmpty ? host : cleanedRemark,
             protocolType: .shadowsocks,
             host: host,
             port: port,
@@ -572,7 +787,8 @@ nonisolated enum ProxyURLParser {
         let port = UInt16(comps.port ?? 443)
         let username = comps.user?.removingPercentEncoding ?? ""
         let password = comps.password?.removingPercentEncoding ?? ""
-        let remark = comps.fragment?.removingPercentEncoding ?? host
+        let decodedRemark = decodeNodeNameEscapes(comps.fragment?.removingPercentEncoding ?? comps.fragment ?? "")
+        let remark = decodedRemark.isEmpty ? host : decodedRemark
         return ProxyConfig(
             name: remark,
             protocolType: .httpsConnect,
@@ -593,7 +809,8 @@ nonisolated enum ProxyURLParser {
         let port = UInt16(comps.port ?? 1080)
         let username = comps.user?.removingPercentEncoding ?? ""
         let password = comps.password?.removingPercentEncoding ?? ""
-        let remark = comps.fragment?.removingPercentEncoding ?? host
+        let decodedRemark = decodeNodeNameEscapes(comps.fragment?.removingPercentEncoding ?? comps.fragment ?? "")
+        let remark = decodedRemark.isEmpty ? host : decodedRemark
         return ProxyConfig(
             name: remark,
             protocolType: .socks5,

@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "AGY 远程主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "接管 Antigravity 远程会话"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "AGY 远程"
+    },
+    {
+      "name": "reason_microphone",
+      "value": "用于按住说话时实时识别语音指令"
+    }
+  ]
+}

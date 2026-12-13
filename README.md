@@ -36,3 +36,19 @@
 ## 进阶用法：利用自有域名转发任意协议（可选）
 
 如果你的第三方机场节点仅使用了特殊私有协议（如 Hysteria2 / SSR / 带混淆插件），由于你的家里 Mac 本身开着机且运行着现成梯子（如 Clash 监听本地 `7890` 端口），你也可以在自有域名机器或美西免费 GCP 上用 Caddy 开启标准 TLS 正向代理，App 内直接选 `HTTPS 正向代理 (TLS)` 填入你的域名、端口与账号密码即可原生零损耗直连。
+
+---
+
+## 鸿蒙版（HarmonyOS NEXT）
+
+本仓库已提供基于 ArkTS / ArkUI V2 / ArkWeb / 原生 NAPI (`libXray`) 实现的 **HarmonyOS NEXT（API 24+）版本**，支持应用级免系统 VPN 独立代理、对讲级实时语音识别及全协议订阅解析。构建脚本、NAPI 桥接与真机签名运行指南请参见 [harmonyos/README.md](./harmonyos/README.md)。
+
+---
+
+## 安卓版（Android 8.0+ / API 26+）
+
+本仓库同时提供位于 `android/` 目录的 **Android 原生客户端**（基于 Kotlin + Jetpack Compose + Material 3 + AndroidX WebKit `ProxyController` + 纯 Go 静态守护核心 `libxraydaemon.so`）：
+
+- **免系统 VPN 与零 NDK 构建**：使用 `CGO_ENABLED=0 GOOS=linux` 编译纯 Go 静态 `arm64-v8a` / `x86_64` 守护进程并通过单行 JSON-RPC 通信，借助 AndroidX `ProxyController` 仅接管应用内 WebView 流量。
+- **跨帧桥接与 Google CSP 兼容**：内置 `WebViewCompat.addDocumentStartJavaScript` 与无 `eval` 闭包注入以兼容 `TrustedScript` 策略，配合微信对讲机手感 `SpeechRecognizer` 实时语音输入、多协议与 Clash YAML 订阅解析优选以及自适应桌面图标。
+- **构建与验证指南**：核心交叉编译脚本、单元测试（`:app:testDebugUnitTest`）与真机/模拟器安装步骤请参见 [android/README.md](./android/README.md)。

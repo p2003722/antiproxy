@@ -1,0 +1,52 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#000000"
+    },
+    {
+      "name": "agy_primary",
+      "value": "#FFF2F2F2"
+    },
+    {
+      "name": "agy_on_primary",
+      "value": "#FF000000"
+    },
+    {
+      "name": "agy_background",
+      "value": "#FF000000"
+    },
+    {
+      "name": "agy_fill_weak",
+      "value": "#0FFFFFFF"
+    },
+    {
+      "name": "agy_fill_faint",
+      "value": "#0BFFFFFF"
+    },
+    {
+      "name": "agy_hairline",
+      "value": "#14FFFFFF"
+    },
+    {
+      "name": "agy_text_secondary",
+      "value": "#FF98989F"
+    },
+    {
+      "name": "agy_text_tertiary",
+      "value": "#FF636366"
+    },
+    {
+      "name": "agy_orange",
+      "value": "#FFFF9500"
+    },
+    {
+      "name": "agy_red",
+      "value": "#FFFF3B30"
+    },
+    {
+      "name": "agy_green",
+      "value": "#FF34C759"
+    }
+  ]
+}

@@ -89,12 +89,12 @@ final class AppState {
     }
 
     var proxyConfig: ProxyConfig {
-        didSet { saveCodable(proxyConfig, forKey: StorageKeys.proxyConfig) }
+        didSet { Self.saveCodable(proxyConfig, forKey: StorageKeys.proxyConfig) }
     }
 
     /// 已拉取缓存的订阅节点池（供随时一键测速优选与故障自动转移）
     var cachedNodes: [ProxyConfig] {
-        didSet { saveCodable(cachedNodes, forKey: StorageKeys.cachedNodes) }
+        didSet { Self.saveCodable(cachedNodes, forKey: StorageKeys.cachedNodes) }
     }
 
     /// 最近一次批量测速各节点的真实端到端延迟（毫秒）
@@ -107,7 +107,7 @@ final class AppState {
 
     /// 自动捕获并持久记忆的用户远程设备列表
     var rememberedDevices: [RememberedDevice] {
-        didSet { saveCodable(rememberedDevices, forKey: StorageKeys.rememberedDevices) }
+        didSet { Self.saveCodable(rememberedDevices, forKey: StorageKeys.rememberedDevices) }
     }
 
     /// 是否已完成首次启动新手引导
@@ -161,8 +161,25 @@ final class AppState {
         let loadedDevices = (Self.loadCodable([RememberedDevice].self, forKey: StorageKeys.rememberedDevices) ?? [])
             .filter { !["High", "Medium", "Low", "Turbo", "Fast"].contains($0.displayName) }
         self.rememberedDevices = loadedDevices
-        self.proxyConfig = Self.loadCodable(ProxyConfig.self, forKey: StorageKeys.proxyConfig) ?? ProxyConfig()
-        self.cachedNodes = Self.loadCodable([ProxyConfig].self, forKey: StorageKeys.cachedNodes) ?? []
+
+        let loadedProxy = Self.loadCodable(ProxyConfig.self, forKey: StorageKeys.proxyConfig) ?? ProxyConfig()
+        let cleanedProxy = Self.sanitizeLoadedNode(loadedProxy)
+        self.proxyConfig = cleanedProxy
+        if cleanedProxy.name != loadedProxy.name {
+            Self.saveCodable(cleanedProxy, forKey: StorageKeys.proxyConfig)
+        }
+
+        let rawCachedNodes = Self.loadCodable([ProxyConfig].self, forKey: StorageKeys.cachedNodes) ?? []
+        var cachedChanged = false
+        let cleanedCachedNodes = rawCachedNodes.map { node -> ProxyConfig in
+            let cleaned = Self.sanitizeLoadedNode(node)
+            if cleaned.name != node.name { cachedChanged = true }
+            return cleaned
+        }
+        self.cachedNodes = cleanedCachedNodes
+        if cachedChanged {
+            Self.saveCodable(cleanedCachedNodes, forKey: StorageKeys.cachedNodes)
+        }
 
         // 默认打开用户最近访问的记忆设备；若为新用户则打开官方通用入口 antigravity.google.com
         if let savedURL = defaults.string(forKey: StorageKeys.activeURL), !savedURL.isEmpty {
@@ -266,7 +283,15 @@ final class AppState {
         }
     }
 
-    private func saveCodable<T: Encodable>(_ value: T, forKey key: String) {
+    private static func sanitizeLoadedNode(_ config: ProxyConfig) -> ProxyConfig {
+        let cleanedName = ProxyURLParser.decodeNodeNameEscapes(config.name)
+        guard cleanedName != config.name else { return config }
+        var updated = config
+        updated.name = cleanedName
+        return updated
+    }
+
+    private static func saveCodable<T: Encodable>(_ value: T, forKey key: String) {
         if let data = try? JSONEncoder().encode(value) {
             UserDefaults.standard.set(data, forKey: key)
         }

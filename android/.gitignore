@@ -1,0 +1,19 @@
+# Gradle 与本地构建缓存
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+
+# 原生 Go 守护二进制与拉取的 libXray 源码（通过 scripts/build-libxray.ps1 生成）
+app/src/main/jniLibs/
+/.libxray-src/
+xray-daemon/go.sum
+
+# IDE 与签名密钥产出
+.idea/
+*.iml
+*.keystore
+*.jks
+*.apk
+*.aab

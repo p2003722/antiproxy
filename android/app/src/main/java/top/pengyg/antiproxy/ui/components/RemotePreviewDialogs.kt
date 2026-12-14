@@ -61,7 +61,6 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -1605,7 +1604,7 @@ fun RevertConfirmSheet(
                     color = palette.tertiaryText
                 )
             }
-            Switch(
+            LiquidGlassSwitch(
                 checked = state.conversationOnly,
                 enabled = !state.isSubmitting,
                 onCheckedChange = { onToggleConversationOnly(it) }
@@ -1629,32 +1628,27 @@ fun RevertConfirmSheet(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(CircleShape)
-                    .background(palette.surfaceGroup)
-                    .border(0.6.dp, palette.border, CircleShape)
-                    .clickable(enabled = !state.isSubmitting) { onDismiss() },
-                contentAlignment = Alignment.Center
+            LiquidGlassButton(
+                onClick = onDismiss,
+                prominent = false,
+                height = 42.dp,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = "取消",
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.primaryText
+                    fontWeight = FontWeight.Medium
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-                    .clip(CircleShape)
-                    .background(if (state.isEditMode) palette.brandAccent else palette.statusOrange)
-                    .clickable(enabled = !state.isSubmitting) { onConfirm() },
-                contentAlignment = Alignment.Center
+            LiquidGlassButton(
+                onClick = onConfirm,
+                prominent = true,
+                tintColor = if (state.isEditMode) palette.brandAccent else palette.statusOrange,
+                height = 42.dp,
+                enabled = !state.isSubmitting,
+                modifier = Modifier.weight(1f)
             ) {
                 if (state.isSubmitting) {
                     AgentLoadingIndicator(
@@ -1665,8 +1659,7 @@ fun RevertConfirmSheet(
                     Text(
                         text = if (state.isEditMode) "撤回并编辑" else "确认撤回",
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

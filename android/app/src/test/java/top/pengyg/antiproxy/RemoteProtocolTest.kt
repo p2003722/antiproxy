@@ -1927,6 +1927,32 @@ class RemoteProtocolTest {
         assertNotNull(resolvedDirectNeon)
         assertTrue(resolvedDirectNeon!!.isOrchestrator)
         assertEquals("gemini-pro-orchestrator-neon", resolvedDirectNeon.primaryModel.modelId)
+
+        // 回归校验：当处于执行阶段（override 临时变为纯执行器 1003/1003）或切会话首帧空信号时，
+        // 必须保留当前已选中的 Orchestrator Neon Extra High (1002)，绝不回退降级为 Medium (1001)
+        val execOnlyObs = top.pengyg.antiproxy.protocol.ObservedModelConfig(
+            planModelEnum = 1003,
+            executionModelEnum = 1003
+        )
+        val keptDuringExec = AgentCodec.resolveObservedModelSelection(
+            observed = execOnlyObs,
+            summaryPlanExecute = true,
+            models = listOf(neonMed, neonXHigh, hydrogenHigh, orchOptGeneric),
+            roots = roots,
+            currentSelection = resolvedOrch
+        )
+        assertNotNull(keptDuringExec)
+        assertEquals(1002, keptDuringExec!!.effectivePlanModel.modelEnum)
+
+        val keptOnEmptyFrame = AgentCodec.resolveObservedModelSelection(
+            observed = top.pengyg.antiproxy.protocol.ObservedModelConfig(),
+            summaryPlanExecute = true,
+            models = listOf(neonMed, neonXHigh, hydrogenHigh, orchOptGeneric),
+            roots = roots,
+            currentSelection = resolvedOrch
+        )
+        assertNotNull(keptOnEmptyFrame)
+        assertEquals(1002, keptOnEmptyFrame!!.effectivePlanModel.modelEnum)
     }
 
     @Test

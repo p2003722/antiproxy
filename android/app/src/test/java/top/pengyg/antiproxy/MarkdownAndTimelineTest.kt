@@ -22,6 +22,9 @@ import top.pengyg.antiproxy.protocol.TimelineGrouper
 import top.pengyg.antiproxy.ui.components.AGENT_LOADING_PERIOD_MS
 import top.pengyg.antiproxy.ui.components.computeAgentDotAlphas
 import top.pengyg.antiproxy.ui.components.computeAgentLoadingProgress
+import top.pengyg.antiproxy.ui.components.computeSegmentContinuousFromX
+import top.pengyg.antiproxy.ui.components.computeSegmentIndexFromX
+import top.pengyg.antiproxy.ui.components.computeSwitchFractionFromX
 
 class MarkdownAndTimelineTest {
 
@@ -308,5 +311,33 @@ class MarkdownAndTimelineTest {
         val pattern = Regex("^v\\d+\\.\\d+\\.\\d+ \\(build ([0-9a-fA-F]{7,12}|local)\\)$")
         assertTrue("版本号格式异常：$display", pattern.matches(display))
         assertEquals("v${BuildConfig.BASE_VERSION_NAME} (build ${BuildConfig.GIT_COMMIT_HASH})", display)
+    }
+
+    @Test
+    fun 液态玻璃分段与开关触控坐标归一化校验() {
+        assertEquals(0, computeSegmentIndexFromX(-20f, 300f, 3, isLtr = true))
+        assertEquals(0, computeSegmentIndexFromX(50f, 300f, 3, isLtr = true))
+        assertEquals(1, computeSegmentIndexFromX(150f, 300f, 3, isLtr = true))
+        assertEquals(2, computeSegmentIndexFromX(250f, 300f, 3, isLtr = true))
+        assertEquals(2, computeSegmentIndexFromX(400f, 300f, 3, isLtr = true))
+        assertEquals(2, computeSegmentIndexFromX(40f, 300f, 3, isLtr = false))
+        assertEquals(0, computeSegmentIndexFromX(280f, 300f, 3, isLtr = false))
+
+        assertEquals(0f, computeSwitchFractionFromX(0f, 100f, 40f, isLtr = true), 0.001f)
+        assertEquals(0.5f, computeSwitchFractionFromX(50f, 100f, 40f, isLtr = true), 0.001f)
+        assertEquals(1f, computeSwitchFractionFromX(80f, 100f, 40f, isLtr = true), 0.001f)
+        assertEquals(1f, computeSwitchFractionFromX(200f, 100f, 40f, isLtr = true), 0.001f)
+        assertEquals(1f, computeSwitchFractionFromX(0f, 100f, 40f, isLtr = false), 0.001f)
+
+        // 连续滑块坐标计算校验（LTR / RTL / 边界 clamp / 单项退化）
+        assertEquals(0f, computeSegmentContinuousFromX(-10f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(0f, computeSegmentContinuousFromX(50f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(1f, computeSegmentContinuousFromX(150f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(1.5f, computeSegmentContinuousFromX(200f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(2f, computeSegmentContinuousFromX(250f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(2f, computeSegmentContinuousFromX(380f, 300f, 3, isLtr = true), 0.001f)
+        assertEquals(2f, computeSegmentContinuousFromX(50f, 300f, 3, isLtr = false), 0.001f)
+        assertEquals(0f, computeSegmentContinuousFromX(150f, 300f, 1, isLtr = true), 0.001f)
+        assertEquals(0f, computeSegmentContinuousFromX(150f, 0f, 3, isLtr = true), 0.001f)
     }
 }

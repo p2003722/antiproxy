@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -249,28 +248,33 @@ fun SettingsSheet(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "取消",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.secondaryText,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(palette.pillBackground)
-                        .clickable { onDismiss() }
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-                Text(
-                    text = "保存",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.onAccentText,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(palette.accentFill)
-                        .clickable { applyChangesAndClose() }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
+                LiquidGlassButton(
+                    onClick = onDismiss,
+                    prominent = false,
+                    height = 34.dp,
+                    horizontalPadding = 14.dp
+                ) {
+                    Text(
+                        text = "取消",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.secondaryText
+                    )
+                }
+                LiquidGlassButton(
+                    onClick = { applyChangesAndClose() },
+                    prominent = true,
+                    tintColor = palette.accentFill,
+                    height = 34.dp,
+                    horizontalPadding = 16.dp
+                ) {
+                    Text(
+                        text = "保存",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onAccentText
+                    )
+                }
             }
         }
 
@@ -499,20 +503,18 @@ fun SettingsSheet(
                         }
 
                         val canFetch = subscriptionURL.trim().isNotEmpty() && !isFetchingSubscription
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (canFetch) palette.accentFill else palette.pillBackground)
-                                .clickable(enabled = canFetch) {
-                                    scope.launch { fetchSubscriptionNodes() }
-                                }
-                                .padding(horizontal = 13.dp, vertical = 7.dp),
-                            contentAlignment = Alignment.Center
+                        LiquidGlassButton(
+                            onClick = { scope.launch { fetchSubscriptionNodes() } },
+                            prominent = true,
+                            tintColor = palette.accentFill,
+                            height = 34.dp,
+                            enabled = canFetch,
+                            horizontalPadding = 13.dp
                         ) {
                             if (isFetchingSubscription) {
                                 AgentLoadingIndicator(
                                     size = 15.dp,
-                                    color = palette.primaryText
+                                    color = palette.onAccentText
                                 )
                             } else {
                                 Text(
@@ -797,7 +799,7 @@ fun SettingsSheet(
                             } else {
                                 HairlineDivider()
                                 SettingValueRow(label = "跳过证书校验") {
-                                    Switch(
+                                    LiquidGlassSwitch(
                                         checked = editingConfig.allowInsecureTLS,
                                         onCheckedChange = { editingConfig = editingConfig.copy(allowInsecureTLS = it) }
                                     )
@@ -938,7 +940,7 @@ fun SettingsSheet(
 
                 SettingsSurfaceGroup {
                     SettingValueRow(label = "启用原生底部悬浮输入岛") {
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = appState.useNativeInputBar,
                             onCheckedChange = {
                                 appState.updateUseNativeInputBar(it)
@@ -949,7 +951,7 @@ fun SettingsSheet(
 
                     HairlineDivider()
                     SettingValueRow(label = "松开语音后直接发送") {
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = appState.autoSendOnVoiceRelease,
                             onCheckedChange = { appState.updateAutoSendOnVoiceRelease(it) }
                         )

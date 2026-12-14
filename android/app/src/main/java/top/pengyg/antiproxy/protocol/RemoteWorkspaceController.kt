@@ -719,7 +719,8 @@ class RemoteWorkspaceController(
             observed = observed,
             summaryPlanExecute = summaryPlanExec,
             models = models,
-            roots = modelMenuRoots
+            roots = modelMenuRoots,
+            currentSelection = selectedModelSelection
         ) ?: return
 
         if (selectedModelSelection?.selectionKey != resolved.selectionKey) {

@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import top.pengyg.antiproxy.state.AppState
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
- * 语音采集结果：有系统 SpeechRecognizer 时输出转写文本；无系统识别服务（如国行机型）时输出 WAV 语音消息
+ * 语音采集结果：离线/系统识别时输出转写文本；直发语音或无识别服务回退时输出 WAV 语音消息
  */
 sealed class VoiceCaptureResult {
     data class Transcript(val text: String) : VoiceCaptureResult()
@@ -40,12 +41,25 @@ sealed class VoiceCaptureResult {
 }
 
 /**
- * 双引擎对讲机手感语音控制器：
- * 1. 系统具备 RecognitionService 时优先走实时流式文字转写
- * 2. 国行等未内置 Google/系统语音识别服务的机型自动无缝切换原生 AudioRecord 录制 16kHz WAV 语音消息
+ * 当前单次按住说话实际采用的底层采集模式
+ */
+enum class ActiveVoiceCaptureMode {
+    SHERPA_OFFLINE,
+    SYSTEM_SPEECH,
+    WAV_AUDIO_CLIP
+}
+
+/**
+ * 三引擎对讲机手感语音控制器：
+ * 1. Sherpa-ONNX 离线转文字（按需下载模型后本地 16kHz PCM 推理，完全离线）
+ * 2. 系统 SpeechRecognizer 实时语音识别
+ * 3. 原生 16kHz AudioRecord 录制 WAV 语音消息直发
  */
 class VoiceInputController(
     private val context: Context,
+    private val appState: AppState,
+    val sherpaModelManager: SherpaModelManager,
+    private val sherpaEngine: SherpaOfflineAsrEngine,
     private val onRequestRecordAudioPermission: suspend () -> Boolean
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -60,6 +74,12 @@ class VoiceInputController(
     private var recordStartMs: Long = 0L
 
     var isRecording by mutableStateOf(false)
+        private set
+    var isTranscribing by mutableStateOf(false)
+        private set
+    var isDraftFillOnly by mutableStateOf(false)
+        private set
+    var activeCaptureMode by mutableStateOf(ActiveVoiceCaptureMode.WAV_AUDIO_CLIP)
         private set
     var isAudioClipMode by mutableStateOf(false)
         private set
@@ -81,13 +101,53 @@ class VoiceInputController(
     }
 
     /**
-     * 请求麦克风权限并启动语音采集（优先系统流式转写，无识别服务时自动降级原生 WAV 录音）
+     * 判断首次使用语音入口时是否需要弹出 Sherpa-ONNX 按需下载引导提示
      */
-    suspend fun startHoldToTalk() {
-        if (isRecording) return
+    fun shouldPromptSherpaDownloadOnVoiceEntry(): Boolean {
+        return !appState.hasPromptedSherpaDownload &&
+            !sherpaModelManager.hasAnyInstalledModel() &&
+            !sherpaModelManager.isDownloading
+    }
+
+    /**
+     * 解析当前可用的 Sherpa-ONNX 已安装模型 ID（优先用户所选，其次任意已下载模型）
+     */
+    fun resolveReadySherpaModelId(): String? {
+        val preferred = appState.sherpaModelId
+        if (sherpaModelManager.isModelInstalled(preferred)) return preferred
+        return SherpaModelCatalog.MODELS.firstOrNull { sherpaModelManager.isModelInstalled(it.id) }?.id
+    }
+
+    /**
+     * 判断当前是否开启了语音识别转文字功能（Sherpa-ONNX 离线转写或系统语音识别；直发语音 WAV 模式返回 false）
+     */
+    fun isSpeechRecognitionEnabled(): Boolean {
+        return appState.voiceRecognitionEngine != VoiceRecognitionEngine.AUDIO_CLIP
+    }
+
+    /**
+     * 判断当前是否具备实际可用的语音转文字能力（已安装 Sherpa 模型或系统存在语音识别服务）
+     */
+    fun canTranscribeSpeechToText(): Boolean {
+        return when (appState.voiceRecognitionEngine) {
+            VoiceRecognitionEngine.SHERPA_ONNX ->
+                resolveReadySherpaModelId() != null || SpeechRecognizer.isRecognitionAvailable(context)
+            VoiceRecognitionEngine.SYSTEM ->
+                SpeechRecognizer.isRecognitionAvailable(context)
+            VoiceRecognitionEngine.AUDIO_CLIP -> false
+        }
+    }
+
+    /**
+     * 请求麦克风权限并按当前引擎偏好启动语音采集
+     * @param forceTextOnly 为 true 时仅允许走文字转写模式（绝不降级发送 WAV 音频附件），用于长按输入框直接填入草稿
+     */
+    suspend fun startHoldToTalk(forceTextOnly: Boolean = false) {
+        if (isRecording || isTranscribing) return
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         errorMessage = null
+        isDraftFillOnly = forceTextOnly
 
         val hasPerm = ContextCompat.checkSelfPermission(
             context,
@@ -100,14 +160,49 @@ class VoiceInputController(
                 if (!granted) {
                     errorMessage = "请在系统设置中开启麦克风权限"
                 }
+                isDraftFillOnly = false
                 return
             }
         }
 
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            startSystemSpeechRecognizer(sessionId)
-        } else {
-            startNativeAudioRecord(sessionId)
+        val targetMode = decideCaptureMode(forceTextOnly = forceTextOnly)
+        if (targetMode == null) {
+            isDraftFillOnly = false
+            errorMessage = "请先下载 Sherpa-ONNX 离线语音模型或开启系统语音识别"
+            return
+        }
+        when (targetMode) {
+            ActiveVoiceCaptureMode.SHERPA_OFFLINE -> startNativeAudioRecord(sessionId, ActiveVoiceCaptureMode.SHERPA_OFFLINE)
+            ActiveVoiceCaptureMode.SYSTEM_SPEECH -> startSystemSpeechRecognizer(sessionId)
+            ActiveVoiceCaptureMode.WAV_AUDIO_CLIP -> startNativeAudioRecord(sessionId, ActiveVoiceCaptureMode.WAV_AUDIO_CLIP)
+        }
+    }
+
+    private fun decideCaptureMode(forceTextOnly: Boolean = false): ActiveVoiceCaptureMode? {
+        return when (appState.voiceRecognitionEngine) {
+            VoiceRecognitionEngine.SHERPA_ONNX -> {
+                if (resolveReadySherpaModelId() != null) {
+                    ActiveVoiceCaptureMode.SHERPA_OFFLINE
+                } else if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                    ActiveVoiceCaptureMode.SYSTEM_SPEECH
+                } else if (forceTextOnly) {
+                    null
+                } else {
+                    ActiveVoiceCaptureMode.WAV_AUDIO_CLIP
+                }
+            }
+            VoiceRecognitionEngine.SYSTEM -> {
+                if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                    ActiveVoiceCaptureMode.SYSTEM_SPEECH
+                } else if (forceTextOnly) {
+                    null
+                } else {
+                    ActiveVoiceCaptureMode.WAV_AUDIO_CLIP
+                }
+            }
+            VoiceRecognitionEngine.AUDIO_CLIP -> {
+                if (forceTextOnly) null else ActiveVoiceCaptureMode.WAV_AUDIO_CLIP
+            }
         }
     }
 
@@ -118,6 +213,7 @@ class VoiceInputController(
                 stopRecognizerInternal()
                 stopAudioRecordInternal()
                 liveTranscript = ""
+                activeCaptureMode = ActiveVoiceCaptureMode.SYSTEM_SPEECH
                 isAudioClipMode = false
                 recordingDurationSec = 0
                 isCancellingBySlideUp = false
@@ -140,13 +236,13 @@ class VoiceInputController(
             } catch (_: Throwable) {
                 // 若系统识别器实例化异常，自动无感降级为原生 WAV 录音
                 stopRecognizerInternal()
-                startNativeAudioRecord(sessionId)
+                startNativeAudioRecord(sessionId, ActiveVoiceCaptureMode.WAV_AUDIO_CLIP)
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun startNativeAudioRecord(sessionId: String) {
+    private fun startNativeAudioRecord(sessionId: String, mode: ActiveVoiceCaptureMode) {
         mainHandler.post {
             if (activeSessionId != sessionId) return@post
             try {
@@ -180,7 +276,8 @@ class VoiceInputController(
                 audioCaptureActive.set(true)
 
                 liveTranscript = ""
-                isAudioClipMode = true
+                activeCaptureMode = mode
+                isAudioClipMode = (mode == ActiveVoiceCaptureMode.WAV_AUDIO_CLIP)
                 recordingDurationSec = 0
                 isCancellingBySlideUp = false
                 waveformLevels = List(7) { 0.18f }
@@ -228,21 +325,23 @@ class VoiceInputController(
     }
 
     /**
-     * 松手结束语音采集；cancelled 为 true 时直接丢弃
+     * 松手结束语音采集；Sherpa-ONNX 模式下自动在后台线程执行离线转文字，cancelled 为 true 时直接丢弃
      */
-    fun finishHoldToTalk(cancelled: Boolean): VoiceCaptureResult? {
+    suspend fun finishHoldToTalk(cancelled: Boolean): VoiceCaptureResult? {
         activeSessionId = null
         if (!isRecording) return null
 
-        val wasAudioMode = isAudioClipMode
-        val elapsedMs = if (wasAudioMode && recordStartMs > 0L) {
+        val mode = activeCaptureMode
+        val usesAudioRecord = mode == ActiveVoiceCaptureMode.SHERPA_OFFLINE ||
+            mode == ActiveVoiceCaptureMode.WAV_AUDIO_CLIP
+        val elapsedMs = if (usesAudioRecord && recordStartMs > 0L) {
             System.currentTimeMillis() - recordStartMs
         } else {
             0L
         }
         val capturedTranscript = liveTranscript.trim()
 
-        val pcmBytes: ByteArray? = if (wasAudioMode) {
+        val pcmBytes: ByteArray? = if (usesAudioRecord) {
             stopAudioRecordAndExtractPcm()
         } else {
             stopRecognizerInternal()
@@ -256,28 +355,71 @@ class VoiceInputController(
         waveformLevels = List(7) { 0.18f }
         liveTranscript = ""
 
-        if (cancelled) return null
-
-        if (wasAudioMode) {
-            if (pcmBytes == null || pcmBytes.isEmpty() || elapsedMs < 450L) {
-                errorMessage = "说话时间太短，请按住说话"
-                return null
-            }
-            val durationSec = ((elapsedMs + 500L) / 1000L).toInt().coerceAtLeast(1)
-            val wav = wrapPcmAsWav(pcmBytes, SAMPLE_RATE_HZ, channels = 1, bitsPerSample = 16)
-            val stamp = SimpleDateFormat("HHmmss", Locale.US).format(Date())
-            return VoiceCaptureResult.AudioClip(
-                wavBytes = wav,
-                durationSec = durationSec,
-                fileName = "语音消息_$stamp.wav"
-            )
+        if (cancelled) {
+            isDraftFillOnly = false
+            return null
         }
 
-        return capturedTranscript.takeIf { it.isNotEmpty() }?.let { VoiceCaptureResult.Transcript(it) }
+        val result = when (mode) {
+            ActiveVoiceCaptureMode.SHERPA_OFFLINE -> {
+                if (pcmBytes == null || pcmBytes.isEmpty() || elapsedMs < 350L) {
+                    errorMessage = "说话时间太短，请按住说话"
+                    null
+                } else {
+                    val modelId = resolveReadySherpaModelId()
+                    if (modelId == null) {
+                        errorMessage = "离线模型未就绪，请前往「我的」下载模型"
+                        null
+                    } else {
+                        isTranscribing = true
+                        try {
+                            val text = sherpaEngine.transcribePcm16(
+                                modelId = modelId,
+                                pcmBytes = pcmBytes,
+                                sampleRate = SAMPLE_RATE_HZ
+                            ).trim()
+                            if (text.isEmpty()) {
+                                errorMessage = "未识别到清晰语音，请靠近麦克风重试"
+                                null
+                            } else {
+                                VoiceCaptureResult.Transcript(text)
+                            }
+                        } catch (t: Throwable) {
+                            errorMessage = "离线识别失败：${t.message ?: t.javaClass.simpleName}"
+                            null
+                        } finally {
+                            isTranscribing = false
+                        }
+                    }
+                }
+            }
+            ActiveVoiceCaptureMode.WAV_AUDIO_CLIP -> {
+                if (pcmBytes == null || pcmBytes.isEmpty() || elapsedMs < 450L) {
+                    errorMessage = "说话时间太短，请按住说话"
+                    null
+                } else {
+                    val durationSec = ((elapsedMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+                    val wav = wrapPcmAsWav(pcmBytes, SAMPLE_RATE_HZ, channels = 1, bitsPerSample = 16)
+                    val stamp = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+                    VoiceCaptureResult.AudioClip(
+                        wavBytes = wav,
+                        durationSec = durationSec,
+                        fileName = "语音消息_$stamp.wav"
+                    )
+                }
+            }
+            ActiveVoiceCaptureMode.SYSTEM_SPEECH -> {
+                capturedTranscript.takeIf { it.isNotEmpty() }?.let { VoiceCaptureResult.Transcript(it) }
+            }
+        }
+        isDraftFillOnly = false
+        return result
     }
 
     fun destroy() {
         activeSessionId = null
+        sherpaModelManager.cancelDownload()
+        sherpaEngine.releaseIfLoaded()
         mainHandler.post {
             stopRecognizerInternal()
             stopAudioRecordInternal()
@@ -365,9 +507,9 @@ class VoiceInputController(
             val msg = when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "请在系统设置中开启麦克风权限"
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    "系统语音识别服务网络异常，请检查网络或切换键盘输入"
+                    "系统语音识别服务网络异常，请检查网络或切换离线识别"
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> null
-                else -> "语音识别异常（错误码：$error），可切换键盘输入"
+                else -> "语音识别异常（错误码：$error），可切换 Sherpa-ONNX 离线识别"
             }
             if (msg != null) {
                 errorMessage = msg
@@ -398,6 +540,23 @@ class VoiceInputController(
     companion object {
         private const val SAMPLE_RATE_HZ = 16_000
         private const val MAX_PCM_BYTES = SAMPLE_RATE_HZ * 2 * 60 // 最长 60 秒
+
+        /**
+         * 将语音识别文本安全填入或追加到已有输入草稿中
+         */
+        fun appendTranscriptToDraft(existingDraft: String, recognizedText: String): String {
+            val clean = recognizedText.trim()
+            if (clean.isEmpty()) return existingDraft
+            if (existingDraft.isEmpty()) return clean
+            val lastChar = existingDraft.last()
+            val firstChar = clean.first()
+            val needSpace = lastChar.isAsciiWordChar() && firstChar.isAsciiWordChar()
+            return if (needSpace) "$existingDraft $clean" else "$existingDraft$clean"
+        }
+
+        private fun Char.isAsciiWordChar(): Boolean {
+            return (this in 'a'..'z') || (this in 'A'..'Z') || (this in '0'..'9')
+        }
 
         /**
          * 为 16-bit PCM 字节流封装标准 44 字节 RIFF/WAVE 头

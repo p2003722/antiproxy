@@ -14,7 +14,7 @@ fun resolveGitCommitHash(projectDir: java.io.File): String = try {
     "local"
 }
 
-val appBaseVersionName = "1.1.0"
+val appBaseVersionName = "1.2.0"
 val gitCommitHash = resolveGitCommitHash(rootProject.projectDir)
 val appVersionDisplay = "v$appBaseVersionName (build $gitCommitHash)"
 
@@ -27,7 +27,7 @@ android {
         applicationId = "top.pengyg.antiproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
+        versionCode = 3
         versionName = "$appBaseVersionName (build $gitCommitHash)"
         buildConfigField("String", "BASE_VERSION_NAME", "\"$appBaseVersionName\"")
         buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
@@ -82,6 +82,8 @@ dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation(files("libs/sherpa-onnx-static-link-onnxruntime-1.13.8.aar"))
 
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)

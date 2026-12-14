@@ -47,8 +47,9 @@
 
 ## 安卓版（Android 8.0+ / API 26+）
 
-本仓库同时提供位于 `android/` 目录的 **Android 原生客户端**（基于 Kotlin + Jetpack Compose + Material 3 + AndroidX WebKit `ProxyController` + 纯 Go 静态守护核心 `libxraydaemon.so`）：
+本仓库同时提供位于 `android/` 目录的 **Android 原生客户端**（`v1.2.0`，基于 Kotlin + Jetpack Compose + `io.github.kyant0:backdrop` / `shapes` 液态玻璃 + AndroidX WebKit `ProxyController` + 纯 Go 静态守护核心 `libxraydaemon.so` + Sherpa-ONNX 端侧离线语音引擎）：
 
-- **免系统 VPN 与零 NDK 构建**：使用 `CGO_ENABLED=0 GOOS=linux` 编译纯 Go 静态 `arm64-v8a` / `x86_64` 守护进程并通过单行 JSON-RPC 通信，借助 AndroidX `ProxyController` 仅接管应用内 WebView 流量。
-- **跨帧桥接与 Google CSP 兼容**：内置 `WebViewCompat.addDocumentStartJavaScript` 与无 `eval` 闭包注入以兼容 `TrustedScript` 策略，配合微信对讲机手感 `SpeechRecognizer` 实时语音输入、多协议与 Clash YAML 订阅解析优选以及自适应桌面图标。
-- **构建与验证指南**：核心交叉编译脚本、单元测试（`:app:testDebugUnitTest`）与真机/模拟器安装步骤请参见 [android/README.md](./android/README.md)。
+- **免系统 VPN 与零 NDK 构建**：使用 `CGO_ENABLED=0 GOOS=linux` 编译纯 Go 静态 `arm64-v8a` / `x86_64` 守护进程并通过单行 JSON-RPC 通信，借助 AndroidX `ProxyController` 仅接管应用内代理流量；同步支持完整 Antigravity HTTP 中继 + 二进制 Protobuf 原生远程工作台（多级模型与 Orchestrator 思考深度保持、Claude/Gemini 额度明细、图片全屏缩放与代码文件预览、已发消息编辑与撤回、远端设置实时双向同步）。
+- **全系 iOS 26/27 液态玻璃交互**：提供底部三栏悬浮玻璃 TabBar、三段式悬浮顶栏、一体式悬浮输入舱、支持 110ms 长按召唤色散棱镜的 `LiquidGlassSegmentedControl` 与 `LiquidGlassSwitch`，以及全局 `Choreographer` 同频的 2×2 四圆点加载器，深浅双色自适应且保留网页工作台一键兜底切换。
+- **内置 Sherpa-ONNX 端侧离线语音识别（按需下载）**：支持 **离线转写（Sherpa-ONNX）/ 系统识别 / 直发语音（WAV）** 三引擎自由切换，模型不打进 APK、首次点击语音弹窗引导按需下载（支持代理通道下载 `Paraformer` 轻量版与 `SenseVoice` 多语标点版）；并在输入模式下支持长按输入框直接语音转写回填草稿。
+- **构建与验证指南**：核心守护核心交叉编译、Sherpa-ONNX AAR 拉取脚本、58 项本地 JVM 单元测试（`:app:testDebugUnitTest`）与 Release APK 打包步骤请参见 [android/README.md](./android/README.md)。

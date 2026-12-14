@@ -240,20 +240,18 @@ fun OnboardingSheet(
                         }
 
                         val fetchEnabled = subscriptionURL.trim().isNotEmpty() && !isFetching
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (fetchEnabled) palette.accentFill else palette.pillBackground)
-                                .clickable(enabled = fetchEnabled) {
-                                    scope.launch { fetchSubscription() }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                        LiquidGlassButton(
+                            onClick = { scope.launch { fetchSubscription() } },
+                            prominent = true,
+                            tintColor = palette.accentFill,
+                            height = 36.dp,
+                            enabled = fetchEnabled,
+                            horizontalPadding = 14.dp
                         ) {
                             if (isFetching) {
                                 AgentLoadingIndicator(
                                     size = 16.dp,
-                                    color = palette.primaryText
+                                    color = palette.onAccentText
                                 )
                             } else {
                                 Text(
@@ -415,14 +413,12 @@ fun OnboardingSheet(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(palette.accentFill)
-                    .clickable { finishOnboarding(useDirect = false) }
-                    .padding(horizontal = 18.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            LiquidGlassButton(
+                onClick = { finishOnboarding(useDirect = false) },
+                prominent = true,
+                tintColor = palette.accentFill,
+                height = 42.dp,
+                horizontalPadding = 18.dp
             ) {
                 Text(
                     text = "进入远程工作台",

@@ -13,4 +13,6 @@
 # 保留代理模型、原生协议模型与 JSON 解析核心类签名（便于反射与调试堆栈排查）
 -keep class top.pengyg.antiproxy.model.** { *; }
 -keep class top.pengyg.antiproxy.protocol.** { *; }
+# 保留 Sherpa-ONNX 原生 JNI 桥接类签名，防止 R8 混淆导致本地库绑定失败
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 -keepattributes SourceFile,LineNumberTable

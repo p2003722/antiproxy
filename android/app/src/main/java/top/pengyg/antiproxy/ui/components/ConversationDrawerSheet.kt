@@ -176,13 +176,9 @@ fun WorkBuddyDrawerContent(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(palette.pillBackground)
-                    .clickable { controller.refreshSummaries() },
-                contentAlignment = Alignment.Center
+            LiquidGlassIconButton(
+                size = 34.dp,
+                onClick = { controller.refreshSummaries() }
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -193,33 +189,25 @@ fun WorkBuddyDrawerContent(
             }
         }
 
-        // 2. 通栏胶囊「新建任务」按钮
-        Box(
+        // 2. 液态玻璃通栏胶囊「新建任务」按钮
+        LiquidGlassButton(
+            onClick = {
+                controller.startDraftConversation()
+                onDismissDrawer()
+            },
+            prominent = false,
+            tintColor = newTaskBtnBg,
+            height = 44.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                .height(44.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(newTaskBtnBg)
-                .border(0.8.dp, palette.border, RoundedCornerShape(22.dp))
-                .clickable {
-                    controller.startDraftConversation()
-                    onDismissDrawer()
-                },
-            contentAlignment = Alignment.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                WorkBuddyChatPlusGlyph(color = palette.primaryText, size = 17.dp)
-                Text(
-                    text = "新建任务",
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.primaryText
-                )
-            }
+            WorkBuddyChatPlusGlyph(color = palette.primaryText, size = 17.dp)
+            Text(
+                text = "新建任务",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
 
         Spacer(modifier = Modifier.height(6.dp))

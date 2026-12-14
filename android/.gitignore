@@ -10,6 +10,9 @@ app/src/main/jniLibs/
 /.libxray-src/
 xray-daemon/go.sum
 
+# Sherpa-ONNX 预编译运行时 AAR（通过 scripts/fetch-sherpa-onnx.ps1 拉取）
+app/libs/*.aar
+
 # IDE 与签名密钥产出
 .idea/
 *.iml

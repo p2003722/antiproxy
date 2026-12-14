@@ -34,6 +34,8 @@ import top.pengyg.antiproxy.common.AppConstants
 import top.pengyg.antiproxy.protocol.BoqHttpClient
 import top.pengyg.antiproxy.protocol.NativePendingAttachment
 import top.pengyg.antiproxy.protocol.RemoteWorkspaceController
+import top.pengyg.antiproxy.speech.SherpaModelManager
+import top.pengyg.antiproxy.speech.SherpaOfflineAsrEngine
 import top.pengyg.antiproxy.speech.VoiceInputController
 import top.pengyg.antiproxy.state.AppState
 import top.pengyg.antiproxy.ui.MainWorkspaceScreen
@@ -45,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var appState: AppState
     private lateinit var coordinator: WebCoordinator
     private lateinit var remoteController: RemoteWorkspaceController
+    private lateinit var sherpaModelManager: SherpaModelManager
+    private lateinit var sherpaOfflineAsrEngine: SherpaOfflineAsrEngine
     private lateinit var voiceController: VoiceInputController
 
     private var showLoginWebView by mutableStateOf(false)
@@ -188,7 +192,23 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        voiceController = VoiceInputController(this) {
+        sherpaModelManager = SherpaModelManager(
+            context = this,
+            getLocalProxyPort = { coordinator.getActiveLocalPort() ?: 0 },
+            onModelRemoved = { removedId ->
+                if (::sherpaOfflineAsrEngine.isInitialized) {
+                    sherpaOfflineAsrEngine.releaseIfLoaded(removedId)
+                }
+            }
+        )
+        sherpaOfflineAsrEngine = SherpaOfflineAsrEngine(sherpaModelManager)
+
+        voiceController = VoiceInputController(
+            context = this,
+            appState = appState,
+            sherpaModelManager = sherpaModelManager,
+            sherpaEngine = sherpaOfflineAsrEngine
+        ) {
             val deferred = CompletableDeferred<Boolean>()
             pendingAudioPermDeferred?.complete(false)
             pendingAudioPermDeferred = deferred

@@ -21,6 +21,9 @@ object StorageKeys {
     const val LAST_CASCADE_TITLE = "agy.public.lastCascadeTitle"
     const val LAST_CASCADE_STEP_COUNT = "agy.public.lastCascadeStepCount"
     const val LAST_WORKSPACE_URI = "agy.public.lastWorkspaceUri"
+    const val VOICE_RECOGNITION_ENGINE = "agy.public.voiceRecognitionEngine"
+    const val SHERPA_MODEL_ID = "agy.public.sherpaModelId"
+    const val HAS_PROMPTED_SHERPA_DOWNLOAD = "agy.public.hasPromptedSherpaDownload"
 }
 
 object AppConstants {

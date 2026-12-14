@@ -60,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle as KyantRoundedRectangle
 import kotlinx.coroutines.launch
 import top.pengyg.antiproxy.common.AppConstants
 import top.pengyg.antiproxy.model.TunnelStateKind
@@ -84,7 +87,8 @@ fun TopStatusBar(
     onToggleWorkspaceMode: () -> Unit = {},
     onScrollToApproval: () -> Unit = {},
     onOpenModelPicker: () -> Unit = {},
-    onOpenMoreMenu: () -> Unit = {}
+    onOpenMoreMenu: () -> Unit = {},
+    glassBackdrop: Backdrop? = null
 ) {
     val palette = LocalAgyPalette.current
     val scope = rememberCoroutineScope()
@@ -94,14 +98,15 @@ fun TopStatusBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.pageBackground)
+            .background(if (isNativeActive && glassBackdrop != null) Color.Transparent else palette.pageBackground)
     ) {
         if (isNativeActive) {
             NativeTopHeaderRow(
                 appState = appState,
                 controller = remoteController!!,
                 onScrollToApproval = onScrollToApproval,
-                onOpenMoreMenu = onOpenMoreMenu
+                onOpenMoreMenu = onOpenMoreMenu,
+                glassBackdrop = glassBackdrop
             )
         } else {
             WebTopHeaderRow(
@@ -125,9 +130,11 @@ private fun NativeTopHeaderRow(
     appState: AppState,
     controller: RemoteWorkspaceController,
     onScrollToApproval: () -> Unit,
-    onOpenMoreMenu: () -> Unit
+    onOpenMoreMenu: () -> Unit,
+    glassBackdrop: Backdrop? = null
 ) {
     val palette = LocalAgyPalette.current
+    val navCtx = androidx.compose.ui.platform.LocalContext.current
 
     val statusDotColor = when {
         controller.isConnecting || appState.tunnelStatus.kind == TunnelStateKind.Connecting -> palette.statusOrange
@@ -151,100 +158,119 @@ private fun NativeTopHeaderRow(
             .height(58.dp)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 左侧 40dp 圆形浅灰菜单钮（左对齐长短错落双横线）
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(palette.pillBackground)
-                .clickable { controller.showConversationDrawer = true },
-            contentAlignment = Alignment.Center
+        // 左侧 40dp 悬浮圆形液态玻璃菜单钮（左对齐长短错落双横线）
+        LiquidGlassIconButton(
+            size = 40.dp,
+            backdrop = glassBackdrop,
+            onClick = { controller.showConversationDrawer = true }
         ) {
             WorkBuddyMenuGlyph(color = palette.primaryText, size = 16.dp)
         }
 
-        // 中部左对齐双行：主标题 + 带绿点小电脑设备切换入口
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = titleText,
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.primaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
+        // 中部柔和磨砂液态玻璃标题胶囊（防止底层滚动文字穿越碰撞，保持主标题与设备状态 100% 锐利可读）
+        val centerGlassTint = if (glassBackdrop != null) {
+            if (palette.isDark) Color(0xFF1A1B21).copy(alpha = 0.82f)
+            else Color(0xFFFAFBFD).copy(alpha = 0.86f)
+        } else {
+            palette.pillBackground
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(42.dp)
+                .applyLiquidGlassSurface(
+                    shape = { Capsule() },
+                    backdrop = glassBackdrop,
+                    tintColor = centerGlassTint,
+                    blurRadius = 16.dp,
+                    refractionHeight = 6.dp,
+                    refractionAmount = 10.dp,
+                    shadowRadius = 12.dp
                 )
-
-                if (appState.hasPendingApproval) {
+                .clickable { controller.showDevicePicker = true }
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = "待审批",
-                        fontSize = 10.sp,
+                        text = titleText,
+                        fontSize = 14.5.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = palette.statusOrange,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(palette.statusOrange.copy(alpha = 0.16f))
-                            .clickable { onScrollToApproval() }
-                            .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        color = palette.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+
+                    if (appState.hasPendingApproval) {
+                        Text(
+                            text = "待审批",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.statusOrange,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(palette.statusOrange.copy(alpha = 0.16f))
+                                .clickable { onScrollToApproval() }
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    WorkBuddyMonitorBadgeIcon(
+                        iconColor = palette.secondaryText,
+                        dotColor = statusDotColor,
+                        badgeRingColor = if (palette.isDark) Color(0xFF1A1B21) else Color(0xFFFAFBFD),
+                        size = 13.dp
+                    )
+                    Text(
+                        text = deviceLabel,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = palette.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "选择设备",
+                        tint = palette.tertiaryText,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { controller.showDevicePicker = true }
-                    .padding(vertical = 1.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                WorkBuddyMonitorBadgeIcon(
-                    iconColor = palette.secondaryText,
-                    dotColor = statusDotColor,
-                    badgeRingColor = palette.pageBackground,
-                    size = 15.dp
-                )
-                Text(
-                    text = deviceLabel,
-                    fontSize = 12.5.sp,
-                    color = palette.secondaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = "选择设备",
-                    tint = palette.tertiaryText,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
         }
 
-        // 右侧操作区：对话中显示合并圆角药丸 [气泡+ | •••]，欢迎页保持紧凑圆形 •••
+        // 右侧操作区：对话中显示融合型双控液态玻璃胶囊 [气泡+ | •••]，欢迎页保持悬浮圆形玻璃钮 •••
         if (!isWelcomeBlank) {
-            Row(
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(CircleShape)
-                    .background(palette.pillBackground)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            LiquidGlassCapsule(
+                backdrop = glassBackdrop,
+                height = 40.dp,
+                contentPaddingHorizontal = 5.dp
             ) {
                 Box(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable { controller.startDraftConversation() },
+                        .clickable {
+                            Haptics.impact(navCtx)
+                            controller.startDraftConversation()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     WorkBuddyChatPlusGlyph(color = palette.primaryText, size = 18.dp)
@@ -253,7 +279,10 @@ private fun NativeTopHeaderRow(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable { onOpenMoreMenu() },
+                        .clickable {
+                            Haptics.impact(navCtx)
+                            onOpenMoreMenu()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -265,13 +294,10 @@ private fun NativeTopHeaderRow(
                 }
             }
         } else {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(palette.pillBackground)
-                    .clickable { onOpenMoreMenu() },
-                contentAlignment = Alignment.Center
+            LiquidGlassIconButton(
+                size = 40.dp,
+                backdrop = glassBackdrop,
+                onClick = onOpenMoreMenu
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MoreHoriz,
@@ -336,18 +362,15 @@ fun WorkspaceMoreSheet(
                 color = palette.primaryText,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable { onDismiss() },
-                contentAlignment = Alignment.Center
+            LiquidGlassIconButton(
+                size = 34.dp,
+                onClick = onDismiss
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "关闭",
                     tint = palette.secondaryText,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -356,7 +379,7 @@ fun WorkspaceMoreSheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(KyantRoundedRectangle(18.dp))
                 .background(palette.surfaceGroup)
                 .clickable {
                     onDismiss()
@@ -419,7 +442,7 @@ fun WorkspaceMoreSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(KyantRoundedRectangle(18.dp))
                 .background(palette.surfaceGroup)
         ) {
             MoreSheetActionRow(

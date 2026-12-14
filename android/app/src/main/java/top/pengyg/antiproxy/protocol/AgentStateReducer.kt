@@ -143,7 +143,19 @@ class ConversationStore {
         }
         val obsFromUpdate = update.observedModelConfig
         if (obsFromUpdate != null && obsFromUpdate.hasAnySignal) {
-            latestObservedModelConfig = obsFromUpdate
+            val prev = latestObservedModelConfig
+            val isTempExecutorOverride = prev != null &&
+                prev.planModelEnum > 0 &&
+                prev.planModelEnum != prev.executionModelEnum &&
+                obsFromUpdate.planModelEnum > 0 &&
+                obsFromUpdate.executionModelEnum > 0 &&
+                obsFromUpdate.planModelEnum == obsFromUpdate.executionModelEnum &&
+                obsFromUpdate.executionModelEnum == prev.executionModelEnum
+            latestObservedModelConfig = if (isTempExecutorOverride) {
+                obsFromUpdate.copy(planModelEnum = prev!!.planModelEnum)
+            } else {
+                obsFromUpdate
+            }
         }
 
         val su = update.stepsUpdate

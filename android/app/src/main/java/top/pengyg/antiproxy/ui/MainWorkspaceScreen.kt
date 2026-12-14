@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +76,8 @@ import top.pengyg.antiproxy.ui.components.AntigravitySettingSection
 import top.pengyg.antiproxy.ui.components.AntigravitySettingsTab
 import top.pengyg.antiproxy.ui.components.AttachmentPickerSheet
 import top.pengyg.antiproxy.ui.components.DevicePickerSheet
+import top.pengyg.antiproxy.ui.components.EdgeMistDirection
+import top.pengyg.antiproxy.ui.components.LiquidGlassCapsule
 import top.pengyg.antiproxy.ui.components.LiquidGlassTabBar
 import top.pengyg.antiproxy.ui.components.LoadErrorCard
 import top.pengyg.antiproxy.ui.components.MainTab
@@ -82,7 +85,9 @@ import top.pengyg.antiproxy.ui.components.ModelPickerSheet
 import top.pengyg.antiproxy.ui.components.NativeWorkspaceView
 import top.pengyg.antiproxy.ui.components.OnboardingSheet
 import top.pengyg.antiproxy.ui.components.ProfileTabView
+import top.pengyg.antiproxy.ui.components.ProgressiveScrollEdgeMist
 import top.pengyg.antiproxy.ui.components.SettingsSheet
+import top.pengyg.antiproxy.ui.components.SherpaFirstUsePromptDialog
 import top.pengyg.antiproxy.ui.components.TopStatusBar
 import top.pengyg.antiproxy.ui.components.VoiceInputBar
 import top.pengyg.antiproxy.ui.components.VoiceRecordingOverlay
@@ -123,6 +128,7 @@ fun MainWorkspaceScreen(
     var showModelPickerSheet by remember { mutableStateOf(false) }
     var showAttachmentSheet by remember { mutableStateOf(false) }
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showSherpaPromptDialog by remember { mutableStateOf(false) }
     var scrollSignal by remember { mutableIntStateOf(0) }
     var inputBarHeightPx by remember { mutableIntStateOf(0) }
     var isTabBarInteracting by remember { mutableStateOf(false) }
@@ -249,24 +255,19 @@ fun MainWorkspaceScreen(
                     .layerBackdrop(backdrop)
             ) {
                 if (showingNative) {
+                    val workspaceBackdrop = rememberLayerBackdrop {
+                        drawRect(currentPageBg)
+                        drawContent()
+                    }
+                    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
                     Box(modifier = Modifier.fillMaxSize()) {
-                        Column(
+                        // 原生工作台采样源层：正文延伸至悬浮顶栏与底部输入舱下方，提供实时折射样本
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .statusBarsPadding()
+                                .layerBackdrop(workspaceBackdrop)
                         ) {
-                            TopStatusBar(
-                                appState = appState,
-                                coordinator = coordinator,
-                                onOpenSettings = { showSettingsSheet = true },
-                                remoteController = remoteController,
-                                isShowingWebLogin = showLoginWebView,
-                                onToggleWorkspaceMode = onToggleWorkspaceMode,
-                                onScrollToApproval = { scrollSignal++ },
-                                onOpenModelPicker = { showModelPickerSheet = true },
-                                onOpenMoreMenu = { showMoreSheet = true }
-                            )
-
                             NativeWorkspaceView(
                                 appState = appState,
                                 controller = remoteController,
@@ -274,12 +275,37 @@ fun MainWorkspaceScreen(
                                 onRequestLogin = onRequestLogin,
                                 onSwitchToWeb = onSwitchToWeb,
                                 onOpenSettings = { showSettingsSheet = true },
+                                topContentPadding = statusBarTopDp + 58.dp,
                                 bottomContentPadding = nativeBottomOverlayDp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
+
+                        // 顶部渐隐柔雾护盾 + 悬浮液态玻璃顶栏
+                        ProgressiveScrollEdgeMist(
+                            direction = EdgeMistDirection.TOP,
+                            edgeColor = palette.pageBackground,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(statusBarTopDp + 74.dp)
+                        )
+
+                        TopStatusBar(
+                            appState = appState,
+                            coordinator = coordinator,
+                            onOpenSettings = { showSettingsSheet = true },
+                            remoteController = remoteController,
+                            isShowingWebLogin = showLoginWebView,
+                            onToggleWorkspaceMode = onToggleWorkspaceMode,
+                            onScrollToApproval = { scrollSignal++ },
+                            onOpenModelPicker = { showModelPickerSheet = true },
+                            onOpenMoreMenu = { showMoreSheet = true },
+                            glassBackdrop = workspaceBackdrop,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                        )
 
                         AnimatedVisibility(
                             visible = showInputBar,
@@ -328,6 +354,9 @@ fun MainWorkspaceScreen(
                                     onOpenAttachmentSheet = {
                                         showAttachmentSheet = true
                                     },
+                                    onPromptSherpaFirstUse = {
+                                        showSherpaPromptDialog = true
+                                    },
                                     onNativeVoiceAudioCaptured = { wavBytes, durationSec, fileName ->
                                         scope.launch {
                                             remoteController.handleRecordedVoiceAudio(
@@ -343,16 +372,23 @@ fun MainWorkspaceScreen(
                                         remoteController.consumeDraftPrefill(nonce)
                                     },
                                     isImeVisible = isImeVisible,
-                                    transparentBackdrop = false,
+                                    transparentBackdrop = true,
+                                    glassBackdrop = workspaceBackdrop,
                                     modifier = Modifier.onGloballyPositioned { coords ->
                                         inputBarHeightPx = coords.size.height
                                     }
                                 )
-                                // 输入舱下方至屏幕底边（含悬浮底栏与系统导航栏）用实体页面底色托底，彻底隔绝滚动正文透字
+                                // 输入舱下方至屏幕底边（含悬浮底栏与系统导航栏）：接缝处浓雾防止漏字，底栏后方渐弱透出背景纹理供玻璃折射
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(palette.pageBackground)
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                0f to palette.pageBackground.copy(alpha = 0.98f),
+                                                0.32f to palette.pageBackground.copy(alpha = 0.86f),
+                                                1f to palette.pageBackground.copy(alpha = 0.30f)
+                                            )
+                                        )
                                         .navigationBarsPadding()
                                         .height(if (showFloatingTabBar) 70.dp else 0.dp)
                                 )
@@ -517,6 +553,9 @@ fun MainWorkspaceScreen(
                                 onOpenAttachmentSheet = {
                                     showAttachmentSheet = true
                                 },
+                                onPromptSherpaFirstUse = {
+                                    showSherpaPromptDialog = true
+                                },
                                 onNativeVoiceAudioCaptured = { wavBytes, durationSec, fileName ->
                                     scope.launch {
                                         remoteController.handleRecordedVoiceAudio(
@@ -572,6 +611,7 @@ fun MainWorkspaceScreen(
                                     appState = appState,
                                     coordinator = coordinator,
                                     controller = remoteController,
+                                    sherpaModelManager = voiceController.sherpaModelManager,
                                     onRequestLogin = {
                                         selectedTab = MainTab.TASKS
                                         onRequestLogin()
@@ -620,33 +660,36 @@ fun MainWorkspaceScreen(
                 )
             }
 
-        // 2. 顶部轻提示 Toast（位于顶栏正下方，不遮挡会话标题）
+        // 2. 顶部灵动液态玻璃轻提示 Toast（位于顶栏正下方，不遮挡会话标题）
         AnimatedVisibility(
             visible = appState.toastMessage != null,
-            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            enter = slideInVertically(initialOffsetY = { -it }) + scaleIn(initialScale = 0.92f) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }) + scaleOut(targetScale = 0.92f) + fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 58.dp, start = 18.dp, end = 18.dp)
+                .padding(top = 62.dp, start = 18.dp, end = 18.dp)
         ) {
             val msg = appState.toastMessage.orEmpty()
-            Text(
-                text = msg,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.onAccentText,
-                modifier = Modifier
-                    .shadow(elevation = 8.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.12f))
-                    .clip(CircleShape)
-                    .background(palette.accentFill.copy(alpha = 0.94f))
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-            )
+            LiquidGlassCapsule(
+                backdrop = backdrop,
+                tintColor = if (palette.isDark) Color(0xFF282B36).copy(alpha = 0.68f)
+                else Color(0xFFFFFFFF).copy(alpha = 0.72f),
+                contentPaddingHorizontal = 14.dp,
+                contentPaddingVertical = 7.dp
+            ) {
+                Text(
+                    text = msg,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.primaryText
+                )
+            }
         }
 
-        // 3. 中央实时语音声波浮卡
+        // 3. 中央实时语音声波浮卡（录制中与离线转写期间平滑过渡）
         AnimatedVisibility(
-            visible = voiceController.isRecording,
+            visible = voiceController.isRecording || voiceController.isTranscribing,
             enter = scaleIn(initialScale = 0.92f) + fadeIn(),
             exit = scaleOut(targetScale = 0.92f) + fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -802,5 +845,14 @@ fun MainWorkspaceScreen(
                 onDismiss = { showMoreSheet = false }
             )
         }
+    }
+
+    // 10. 首次使用语音时弹出的 Sherpa-ONNX 离线模型按需下载提示弹窗
+    if (showSherpaPromptDialog) {
+        SherpaFirstUsePromptDialog(
+            appState = appState,
+            modelManager = voiceController.sherpaModelManager,
+            onDismiss = { showSherpaPromptDialog = false }
+        )
     }
 }

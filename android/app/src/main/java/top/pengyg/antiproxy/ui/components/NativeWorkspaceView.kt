@@ -91,6 +91,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.shapes.RoundedRectangle as KyantRoundedRectangle
 import kotlinx.coroutines.launch
 import top.pengyg.antiproxy.protocol.AskQuestionAnswer
 import top.pengyg.antiproxy.protocol.AskQuestionEntryInfo
@@ -126,6 +130,7 @@ fun NativeWorkspaceView(
     onRequestLogin: () -> Unit,
     onSwitchToWeb: () -> Unit,
     onOpenSettings: () -> Unit,
+    topContentPadding: Dp = 0.dp,
     bottomContentPadding: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
@@ -177,7 +182,7 @@ fun NativeWorkspaceView(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 28.dp, vertical = 24.dp),
+                        .padding(start = 28.dp, end = 28.dp, top = topContentPadding + 24.dp, bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
                 ) {
@@ -209,17 +214,19 @@ fun NativeWorkspaceView(
                         color = palette.secondaryText
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "去登录 Google 账号",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(palette.brandAccent)
-                            .clickable { onRequestLogin() }
-                            .padding(horizontal = 24.dp, vertical = 11.dp)
-                    )
+                    LiquidGlassButton(
+                        onClick = onRequestLogin,
+                        prominent = true,
+                        tintColor = palette.brandAccent,
+                        height = 42.dp,
+                        horizontalPadding = 24.dp
+                    ) {
+                        Text(
+                            text = "去登录 Google 账号",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Text(
                         text = "配置代理节点",
                         fontSize = 13.sp,
@@ -236,7 +243,8 @@ fun NativeWorkspaceView(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(top = topContentPadding),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
                 ) {
@@ -257,7 +265,7 @@ fun NativeWorkspaceView(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(28.dp),
+                        .padding(start = 28.dp, end = 28.dp, top = topContentPadding + 28.dp, bottom = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
                 ) {
@@ -281,31 +289,31 @@ fun NativeWorkspaceView(
                         color = palette.secondaryText
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "重试连接",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.brandAccent)
-                                .clickable {
-                                    scope.launch { controller.startOrRefresh() }
-                                }
-                                .padding(horizontal = 20.dp, vertical = 9.dp)
-                        )
-                        Text(
-                            text = "切换网页版",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.primaryText,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.surfaceElevated)
-                                .border(0.6.dp, palette.border, CircleShape)
-                                .clickable { onSwitchToWeb() }
-                                .padding(horizontal = 18.dp, vertical = 9.dp)
-                        )
+                        LiquidGlassButton(
+                            onClick = { scope.launch { controller.startOrRefresh() } },
+                            prominent = true,
+                            tintColor = palette.brandAccent,
+                            height = 40.dp,
+                            horizontalPadding = 20.dp
+                        ) {
+                            Text(
+                                text = "重试连接",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        LiquidGlassButton(
+                            onClick = onSwitchToWeb,
+                            prominent = false,
+                            height = 40.dp,
+                            horizontalPadding = 18.dp
+                        ) {
+                            Text(
+                                text = "切换网页版",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -316,7 +324,7 @@ fun NativeWorkspaceView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = 28.dp, vertical = 24.dp),
+                            .padding(start = 28.dp, end = 28.dp, top = topContentPadding + 24.dp, bottom = 24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
                     ) {
@@ -375,7 +383,7 @@ fun NativeWorkspaceView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp),
+                            .padding(start = 24.dp, end = 24.dp, top = topContentPadding),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.Start
                     ) {
@@ -450,30 +458,29 @@ fun NativeWorkspaceView(
 
             else -> {
                 val activeSubagents = controller.activeConversationSubagents()
-                // 仅保留顶部「加载更早消息」与主对话流，已完结的进度带不再常驻占位
-                TaskProgressBanner(
+                val executionRetryText = controller.executionStatus?.let { es ->
+                    when {
+                        es.modelAttempt > 0 -> "模型重试 ${es.modelAttempt}/${maxOf(es.modelAttempt, es.modelMaxAttempts)}"
+                        es.initialization.isNotEmpty() -> es.initialization
+                        else -> ""
+                    }
+                }.orEmpty()
+                val bannerVisible = shouldShowTaskProgressBanner(
                     checklist = controller.activeChecklist,
                     focusText = controller.activeFocusText,
                     taskBoundary = controller.latestTaskBoundary,
                     backgroundTasks = controller.backgroundTasks,
                     subagents = activeSubagents,
                     isRunning = controller.isRunning(),
-                    executionRetryText = controller.executionStatus?.let { es ->
-                        when {
-                            es.modelAttempt > 0 -> "模型重试 ${es.modelAttempt}/${maxOf(es.modelAttempt, es.modelMaxAttempts)}"
-                            es.initialization.isNotEmpty() -> es.initialization
-                            else -> ""
-                        }
-                    }.orEmpty(),
-                    onOpenSubagent = { subSum ->
-                        controller.openSubagentInspector(
-                            childCascadeId = subSum.cascadeId,
-                            fallbackTitle = subSum.subagentDisplayName
-                        )
-                    }
+                    executionRetryText = executionRetryText
                 )
+                val listTopInset = topContentPadding + if (bannerVisible) 52.dp else 8.dp
+                val listBackdrop = rememberLayerBackdrop {
+                    drawRect(palette.pageBackground)
+                    drawContent()
+                }
 
-                // 主对话流内容区
+                // 主对话流内容区（底层列表铺满全屏提供真实采样，顶栏/进度带/悬浮回到底部按钮均为同级前景）
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -481,8 +488,15 @@ fun NativeWorkspaceView(
                 ) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = bottomContentPadding + 14.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .layerBackdrop(listBackdrop),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = listTopInset,
+                            bottom = bottomContentPadding + 14.dp
+                        ),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         if (controller.pageStartIndex > 0) {
@@ -491,17 +505,12 @@ fun NativeWorkspaceView(
                                     modifier = Modifier.fillMaxWidth(),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(palette.surfaceElevated)
-                                            .border(0.6.dp, palette.border, CircleShape)
-                                            .clickable(enabled = !controller.isLoadingOlder) {
-                                                scope.launch { controller.loadOlderSteps() }
-                                            }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    LiquidGlassButton(
+                                        onClick = { scope.launch { controller.loadOlderSteps() } },
+                                        prominent = false,
+                                        height = 34.dp,
+                                        enabled = !controller.isLoadingOlder,
+                                        horizontalPadding = 14.dp
                                     ) {
                                         if (controller.isLoadingOlder) {
                                             AgentLoadingIndicator(
@@ -563,26 +572,47 @@ fun NativeWorkspaceView(
                         }
                     }
 
-                    // 底部居中悬浮「回到底部」圆形按钮（复刻 WorkBuddy 图 2）
+                    // 悬浮于列表之上、紧贴悬浮顶栏正下方的轻盈任务进度带
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = topContentPadding)
+                    ) {
+                        TaskProgressBanner(
+                            checklist = controller.activeChecklist,
+                            focusText = controller.activeFocusText,
+                            taskBoundary = controller.latestTaskBoundary,
+                            backgroundTasks = controller.backgroundTasks,
+                            subagents = activeSubagents,
+                            isRunning = controller.isRunning(),
+                            executionRetryText = executionRetryText,
+                            glassBackdrop = listBackdrop,
+                            onOpenSubagent = { subSum ->
+                                controller.openSubagentInspector(
+                                    childCascadeId = subSum.cascadeId,
+                                    fallbackTitle = subSum.subagentDisplayName
+                                )
+                            }
+                        )
+                    }
+
+                    // 底部居中悬浮「回到底部」真实液态玻璃圆形按钮（实时折射背后正文与代码块）
                     if (!isAtBottom) {
-                        Box(
+                        LiquidGlassIconButton(
+                            size = 38.dp,
+                            backdrop = listBackdrop,
+                            onClick = {
+                                scope.launch {
+                                    val total = listState.layoutInfo.totalItemsCount
+                                    if (total > 0) {
+                                        listState.animateScrollToItem(total - 1)
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = bottomContentPadding + 8.dp)
-                                .size(36.dp)
-                                .shadow(elevation = 6.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.28f))
-                                .clip(CircleShape)
-                                .background(palette.surfaceElevated.copy(alpha = 0.94f))
-                                .border(0.6.dp, palette.border, CircleShape)
-                                .clickable {
-                                    scope.launch {
-                                        val total = listState.layoutInfo.totalItemsCount
-                                        if (total > 0) {
-                                            listState.animateScrollToItem(total - 1)
-                                        }
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -740,6 +770,28 @@ private fun TimelineDisplayRow(
     }
 }
 
+private fun shouldShowTaskProgressBanner(
+    checklist: List<ChecklistStepItem>,
+    focusText: String,
+    taskBoundary: TaskBoundaryInfo?,
+    backgroundTasks: List<BackgroundTaskInfo>,
+    subagents: List<ConversationSummary>,
+    isRunning: Boolean,
+    executionRetryText: String
+): Boolean {
+    val hasChecklist = checklist.isNotEmpty()
+    val doneCount = checklist.count { it.status == ChecklistStatus.DONE }
+    val hasPendingChecklist = hasChecklist && doneCount < checklist.size
+    val hasBg = backgroundTasks.isNotEmpty()
+    val hasRunningSubagents = subagents.any { it.isWorking }
+    if (!isRunning && !hasPendingChecklist && !hasBg && !hasRunningSubagents && executionRetryText.isEmpty()) {
+        return false
+    }
+    val hasBoundary = taskBoundary != null && (taskBoundary.taskName.isNotEmpty() || taskBoundary.taskStatus.isNotEmpty())
+    val hasFocus = focusText.isNotEmpty() && isRunning
+    return hasChecklist || hasBoundary || hasFocus || hasBg || subagents.isNotEmpty() || executionRetryText.isNotEmpty()
+}
+
 @Composable
 private fun TaskProgressBanner(
     checklist: List<ChecklistStepItem>,
@@ -749,6 +801,7 @@ private fun TaskProgressBanner(
     subagents: List<ConversationSummary>,
     isRunning: Boolean,
     executionRetryText: String,
+    glassBackdrop: Backdrop? = null,
     onOpenSubagent: (ConversationSummary) -> Unit
 ) {
     val palette = LocalAgyPalette.current
@@ -795,11 +848,27 @@ private fun TaskProgressBanner(
     }
 
     val canExpand = hasChecklist || hasBoundary || hasBg || hasSubagents
+    val bannerShape = KyantRoundedRectangle(18.dp)
+    val bannerGlassTint = if (palette.isDark) {
+        Color(0xFF1A1C22).copy(alpha = 0.88f)
+    } else {
+        Color(0xFFF8F9FC).copy(alpha = 0.90f)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.surfaceElevated.copy(alpha = 0.65f))
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .applyLiquidGlassSurface(
+                shape = { bannerShape },
+                backdrop = glassBackdrop,
+                tintColor = bannerGlassTint,
+                blurRadius = 16.dp,
+                refractionHeight = 6.dp,
+                refractionAmount = 10.dp,
+                shadowRadius = 10.dp
+            )
+            .clip(bannerShape)
             .clickable(enabled = canExpand) { expanded = !expanded }
     ) {
         Column(
@@ -1049,18 +1118,16 @@ private fun TaskProgressBanner(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(1.5.dp)
+                    .height(2.dp)
                     .background(palette.divider)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(progress.coerceIn(0.06f, 1f))
-                        .height(1.5.dp)
+                        .height(2.dp)
                         .background(palette.brandAccent)
                 )
             }
-        } else {
-            HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
         }
     }
 }
@@ -2111,47 +2178,39 @@ private fun AskQuestionInteractiveCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.pageBackground)
-                        .border(0.6.dp, palette.border, CircleShape)
-                        .clickable {
-                            val skipped = questions.map { AskQuestionAnswer(skipped = true) }
-                            onSubmit(skipped, true)
-                        },
-                    contentAlignment = Alignment.Center
+                LiquidGlassButton(
+                    onClick = {
+                        val skipped = questions.map { AskQuestionAnswer(skipped = true) }
+                        onSubmit(skipped, true)
+                    },
+                    prominent = false,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = "跳过",
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.primaryText
+                        fontWeight = FontWeight.Medium
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(38.dp)
-                        .clip(CircleShape)
-                        .background(palette.brandAccent)
-                        .clickable {
-                            val answers = questions.indices.map { i ->
-                                val sels = selectedMap[i]?.toList().orEmpty()
-                                val txt = writeInMap[i].orEmpty().trim()
-                                AskQuestionAnswer(selectedOptionIds = sels, writeInResponse = txt, skipped = false)
-                            }
-                            onSubmit(answers, false)
-                        },
-                    contentAlignment = Alignment.Center
+                LiquidGlassButton(
+                    onClick = {
+                        val answers = questions.indices.map { i ->
+                            val sels = selectedMap[i]?.toList().orEmpty()
+                            val txt = writeInMap[i].orEmpty().trim()
+                            AskQuestionAnswer(selectedOptionIds = sels, writeInResponse = txt, skipped = false)
+                        }
+                        onSubmit(answers, false)
+                    },
+                    prominent = true,
+                    tintColor = palette.brandAccent,
+                    height = 38.dp,
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = "提交回答",
                         fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -2224,37 +2283,29 @@ private fun PendingApprovalCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .clip(CircleShape)
-                    .background(palette.pageBackground)
-                    .border(0.6.dp, palette.border, CircleShape)
-                    .clickable { onRespond(false) },
-                contentAlignment = Alignment.Center
+            LiquidGlassButton(
+                onClick = { onRespond(false) },
+                prominent = false,
+                height = 38.dp,
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = "拒绝",
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.primaryText
+                    fontWeight = FontWeight.Medium
                 )
             }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-                    .clip(CircleShape)
-                    .background(palette.brandAccent)
-                    .clickable { onRespond(true) },
-                contentAlignment = Alignment.Center
+            LiquidGlassButton(
+                onClick = { onRespond(true) },
+                prominent = true,
+                tintColor = palette.brandAccent,
+                height = 38.dp,
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = "允许执行",
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }
@@ -2597,18 +2648,15 @@ private fun SubagentInspectorSheet(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable { onDismiss() },
-                contentAlignment = Alignment.Center
+            LiquidGlassIconButton(
+                size = 32.dp,
+                onClick = onDismiss
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "关闭",
                     tint = palette.secondaryText,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

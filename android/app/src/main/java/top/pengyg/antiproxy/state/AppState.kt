@@ -22,6 +22,8 @@ import top.pengyg.antiproxy.model.RememberedDevice
 import top.pengyg.antiproxy.model.RemoteAttachment
 import top.pengyg.antiproxy.model.TunnelStatus
 import top.pengyg.antiproxy.parser.ProxyURLParser
+import top.pengyg.antiproxy.speech.SherpaModelCatalog
+import top.pengyg.antiproxy.speech.VoiceRecognitionEngine
 
 private val EXCLUDED_MODEL_NAMES = setOf("High", "Medium", "Low", "Turbo", "Fast")
 private val DEVICE_SLUG_REGEX = Regex("^https?://[^/]*antigravity\\.google[^/]*/r/([^/?#]+)", RegexOption.IGNORE_CASE)
@@ -52,6 +54,12 @@ class AppState(context: Context) {
     var useNativeInputBar by mutableStateOf(true)
         private set
     var autoSendOnVoiceRelease by mutableStateOf(true)
+        private set
+    var voiceRecognitionEngine by mutableStateOf(VoiceRecognitionEngine.SHERPA_ONNX)
+        private set
+    var sherpaModelId by mutableStateOf(SherpaModelCatalog.DEFAULT_MODEL_ID)
+        private set
+    var hasPromptedSherpaDownload by mutableStateOf(false)
         private set
     var appColorScheme by mutableStateOf(AppColorScheme.System)
         private set
@@ -167,6 +175,13 @@ class AppState(context: Context) {
 
         useNativeInputBar = prefs.getBoolean(StorageKeys.USE_NATIVE_INPUT_BAR, true)
         autoSendOnVoiceRelease = prefs.getBoolean(StorageKeys.AUTO_SEND_ON_VOICE_RELEASE, true)
+        voiceRecognitionEngine = VoiceRecognitionEngine.fromId(
+            prefs.getString(StorageKeys.VOICE_RECOGNITION_ENGINE, VoiceRecognitionEngine.SHERPA_ONNX.id)
+        )
+        sherpaModelId = SherpaModelCatalog.findById(
+            prefs.getString(StorageKeys.SHERPA_MODEL_ID, SherpaModelCatalog.DEFAULT_MODEL_ID)
+        ).id
+        hasPromptedSherpaDownload = prefs.getBoolean(StorageKeys.HAS_PROMPTED_SHERPA_DOWNLOAD, false)
         useNativeWorkspace = prefs.getBoolean(StorageKeys.USE_NATIVE_WORKSPACE, true)
         lastInstanceUuid = prefs.getString(StorageKeys.LAST_INSTANCE_UUID, "") ?: ""
         lastInstanceName = prefs.getString(StorageKeys.LAST_INSTANCE_NAME, "") ?: ""
@@ -228,6 +243,22 @@ class AppState(context: Context) {
     fun updateAutoSendOnVoiceRelease(value: Boolean) {
         autoSendOnVoiceRelease = value
         prefs.edit().putBoolean(StorageKeys.AUTO_SEND_ON_VOICE_RELEASE, value).apply()
+    }
+
+    fun updateVoiceRecognitionEngine(engine: VoiceRecognitionEngine) {
+        voiceRecognitionEngine = engine
+        prefs.edit().putString(StorageKeys.VOICE_RECOGNITION_ENGINE, engine.id).apply()
+    }
+
+    fun updateSherpaModelId(modelId: String) {
+        val valid = SherpaModelCatalog.findById(modelId).id
+        sherpaModelId = valid
+        prefs.edit().putString(StorageKeys.SHERPA_MODEL_ID, valid).apply()
+    }
+
+    fun markSherpaDownloadPrompted(prompted: Boolean = true) {
+        hasPromptedSherpaDownload = prompted
+        prefs.edit().putBoolean(StorageKeys.HAS_PROMPTED_SHERPA_DOWNLOAD, prompted).apply()
     }
 
     fun updateAppColorScheme(scheme: AppColorScheme) {

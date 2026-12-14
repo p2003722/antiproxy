@@ -78,12 +78,23 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
+import com.kyant.shapes.RoundedRectangle as KyantRoundedRectangle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.pengyg.antiproxy.common.AppConstants
 import top.pengyg.antiproxy.model.RemoteAttachment
 import top.pengyg.antiproxy.speech.VoiceCaptureResult
 import top.pengyg.antiproxy.speech.VoiceInputController
+import top.pengyg.antiproxy.speech.VoiceRecognitionEngine
 import top.pengyg.antiproxy.state.AppState
 import top.pengyg.antiproxy.ui.theme.LocalAgyPalette
 import top.pengyg.antiproxy.util.Haptics
@@ -111,11 +122,13 @@ fun VoiceInputBar(
     modelBadgeText: String = "",
     onNativeOpenModelPicker: () -> Unit = {},
     onOpenAttachmentSheet: () -> Unit = {},
+    onPromptSherpaFirstUse: () -> Unit = {},
     onNativeVoiceAudioCaptured: (ByteArray, Int, String) -> Unit = { _, _, _ -> },
     prefillDraft: Pair<Long, String>? = null,
     onConsumePrefillDraft: (Long) -> Unit = {},
     isImeVisible: Boolean = false,
-    transparentBackdrop: Boolean = false
+    transparentBackdrop: Boolean = false,
+    glassBackdrop: Backdrop? = null
 ) {
     val palette = LocalAgyPalette.current
     val context = LocalContext.current
@@ -185,8 +198,17 @@ fun VoiceInputBar(
 
     // 软键盘弹出或非透明底栏时使用实色页面托底，彻底消除底层文字从输入舱四周漏出
     val useSolidDockBackdrop = isImeVisible || !transparentBackdrop
-    val cardShape = RoundedCornerShape(22.dp)
-    val cardBg = if (palette.isDark) Color(0xFF212126) else Color(0xFFF4F5F8)
+    val cardShape = KyantRoundedRectangle(24.dp)
+    val glassFill = when {
+        voiceController.isRecording && voiceController.isCancellingBySlideUp ->
+            if (palette.isDark) Color(0xFF3A1D22).copy(alpha = 0.84f) else Color(0xFFFEECEE).copy(alpha = 0.86f)
+        voiceController.isRecording ->
+            if (palette.isDark) Color(0xFF1B2740).copy(alpha = 0.82f) else Color(0xFFEEF4FF).copy(alpha = 0.86f)
+        glassBackdrop != null && !useSolidDockBackdrop ->
+            if (palette.isDark) Color(0xFF1E2026).copy(alpha = 0.74f) else Color(0xFFF6F7FA).copy(alpha = 0.78f)
+        else ->
+            if (palette.isDark) Color(0xFF212126) else Color(0xFFF4F5F8)
+    }
     val cardBorder = when {
         voiceController.isRecording && voiceController.isCancellingBySlideUp ->
             palette.statusRed.copy(alpha = 0.65f)
@@ -203,16 +225,16 @@ fun VoiceInputBar(
     Column(
         modifier = modifier.fillMaxWidth()
     ) {
-        // 顶部轻柔渐隐过渡带，让对话流与输入舱自然衔接不生硬
+        // 顶部轻柔渐隐过渡带，让对话流与液态玻璃输入舱自然衔接
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(10.dp)
+                .height(14.dp)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            if (useSolidDockBackdrop) palette.pageBackground else palette.pageBackground.copy(alpha = 0.72f)
+                            if (useSolidDockBackdrop) palette.pageBackground else palette.pageBackground.copy(alpha = 0.58f)
                         )
                     )
                 )
@@ -227,29 +249,65 @@ fun VoiceInputBar(
                     } else {
                         Modifier.background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    palette.pageBackground.copy(alpha = 0.72f),
-                                    Color.Transparent
-                                )
+                                0f to palette.pageBackground.copy(alpha = 0.58f),
+                                0.62f to palette.pageBackground.copy(alpha = 0.88f),
+                                1f to palette.pageBackground.copy(alpha = 0.96f)
                             )
                         )
                     }
                 )
                 .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp)
         ) {
-            // WorkBuddy 一体式实体圆角大卡片（附件 + 输入 + 底部工具行全部收拢在内）
+            // iOS 26/27 液态玻璃一体式输入舱（超椭圆连续曲率 + 物理折射高光 + 内置附件/输入/工具行）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .shadow(
-                        elevation = if (palette.isDark) 6.dp else 4.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.08f),
-                        spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.10f)
+                    .then(
+                        if (glassBackdrop != null && !useSolidDockBackdrop) {
+                            Modifier
+                                .drawBackdrop(
+                                    backdrop = glassBackdrop,
+                                    shape = { cardShape },
+                                    effects = {
+                                        vibrancy()
+                                        blur(18.dp.toPx())
+                                        lens(10.dp.toPx(), 16.dp.toPx())
+                                    },
+                                    highlight = { Highlight.Default },
+                                    shadow = {
+                                        Shadow(
+                                            radius = if (palette.isDark) 20.dp else 14.dp,
+                                            color = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.10f)
+                                        )
+                                    },
+                                    innerShadow = {
+                                        InnerShadow(
+                                            radius = 3.dp,
+                                            alpha = if (palette.isDark) 0.22f else 0.16f
+                                        )
+                                    },
+                                    onDrawSurface = { drawRect(glassFill) }
+                                )
+                                .then(
+                                    if (voiceController.isRecording) {
+                                        Modifier.border(0.9.dp, cardBorder, cardShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        } else {
+                            Modifier
+                                .shadow(
+                                    elevation = if (palette.isDark) 6.dp else 4.dp,
+                                    shape = cardShape,
+                                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.08f),
+                                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.10f)
+                                )
+                                .clip(cardShape)
+                                .background(glassFill)
+                                .border(0.75.dp, cardBorder, cardShape)
+                        }
                     )
-                    .clip(cardShape)
-                    .background(cardBg)
-                    .border(0.7.dp, cardBorder, cardShape)
                     .padding(start = 14.dp, end = 10.dp, top = 11.dp, bottom = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -279,16 +337,125 @@ fun VoiceInputBar(
 
                 // 2. 中部输入区（打字框或按住说话条）
                 if (!isVoiceHoldMode) {
+                    val speechRecognitionEnabled =
+                        appState.voiceRecognitionEngine != VoiceRecognitionEngine.AUDIO_CLIP
+                    val installedModelIds = voiceController.sherpaModelManager.installedModelIds
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 26.dp, max = 116.dp)
-                            .padding(end = 4.dp),
+                            .padding(end = 4.dp)
+                            .then(
+                                if (speechRecognitionEnabled) {
+                                    Modifier.pointerInput(
+                                        appState.voiceRecognitionEngine,
+                                        installedModelIds
+                                    ) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(
+                                                requireUnconsumed = false,
+                                                pass = PointerEventPass.Initial
+                                            )
+                                            val startPos = down.position
+                                            val touchSlop = viewConfiguration.touchSlop
+                                            var holdVoiceActive = false
+                                            var promptedOrHandled = false
+                                            var cancelled = false
+                                            var finished = false
+
+                                            val longPressJob = scope.launch {
+                                                delay(320L)
+                                                if (finished) return@launch
+                                                // 清除输入框焦点与软键盘，彻底取消 BasicTextField 内置长按粘贴菜单并让声波浮卡居中呈现
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
+                                                if (voiceController.shouldPromptSherpaDownloadOnVoiceEntry()) {
+                                                    promptedOrHandled = true
+                                                    Haptics.impact(context)
+                                                    onPromptSherpaFirstUse()
+                                                } else if (!voiceController.canTranscribeSpeechToText()) {
+                                                    promptedOrHandled = true
+                                                    Haptics.warning(context)
+                                                    if (appState.voiceRecognitionEngine == VoiceRecognitionEngine.SHERPA_ONNX) {
+                                                        onPromptSherpaFirstUse()
+                                                    } else {
+                                                        appState.showToast("系统语音识别不可用，可在「我的」下载 Sherpa-ONNX 离线模型")
+                                                    }
+                                                } else {
+                                                    holdVoiceActive = true
+                                                    Haptics.impact(context)
+                                                    voiceController.updateCancellingBySlideUp(false)
+                                                    voiceController.startHoldToTalk(forceTextOnly = true)
+                                                }
+                                            }
+
+                                            try {
+                                                while (true) {
+                                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                    val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                    if (!pointer.pressed) {
+                                                        if (holdVoiceActive || promptedOrHandled) {
+                                                            pointer.consume()
+                                                        }
+                                                        break
+                                                    }
+                                                    if (!holdVoiceActive && !promptedOrHandled) {
+                                                        val moved = (pointer.position - startPos).getDistance()
+                                                        if (moved > touchSlop) {
+                                                            longPressJob.cancel()
+                                                            break
+                                                        }
+                                                    } else if (holdVoiceActive) {
+                                                        pointer.consume()
+                                                        val dy = pointer.position.y - startPos.y
+                                                        val nextCancel = dy < cancelThresholdPx
+                                                        if (nextCancel != cancelled) {
+                                                            cancelled = nextCancel
+                                                            voiceController.updateCancellingBySlideUp(nextCancel)
+                                                            if (nextCancel) Haptics.warning(context)
+                                                        }
+                                                    } else {
+                                                        pointer.consume()
+                                                    }
+                                                }
+                                            } finally {
+                                                finished = true
+                                                longPressJob.cancel()
+                                            }
+
+                                            if (holdVoiceActive) {
+                                                val finalCancelled = cancelled
+                                                scope.launch {
+                                                    val captured = voiceController.finishHoldToTalk(cancelled = finalCancelled)
+                                                    when (captured) {
+                                                        is VoiceCaptureResult.Transcript -> {
+                                                            // 输入模式下长按语音输入：无论是否开启自动发送，一律仅填入输入框
+                                                            draftText = VoiceInputController.appendTranscriptToDraft(
+                                                                draftText,
+                                                                captured.text
+                                                            )
+                                                            Haptics.success(context)
+                                                        }
+                                                        is VoiceCaptureResult.AudioClip -> Unit
+                                                        null -> {
+                                                            if (!voiceController.errorMessage.isNullOrEmpty()) {
+                                                                appState.showToast(voiceController.errorMessage!!)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         if (draftText.isEmpty()) {
                             Text(
-                                text = "发消息...",
+                                text = if (speechRecognitionEnabled) "发消息或长按说话..." else "发消息...",
                                 fontSize = 15.5.sp,
                                 color = palette.tertiaryText,
                                 maxLines = 1,
@@ -314,30 +481,45 @@ fun VoiceInputBar(
                     }
                 } else {
                     val active = voiceController.isRecording
+                    val transcribing = voiceController.isTranscribing
                     val cancelling = voiceController.isCancellingBySlideUp
                     val surfaceBg = when {
                         active && cancelling -> palette.statusRed.copy(alpha = 0.16f)
-                        active -> palette.brandAccentSoft
+                        active || transcribing -> palette.brandAccentSoft
                         else -> palette.pageBackground.copy(alpha = 0.55f)
                     }
                     val surfaceText = when {
+                        transcribing -> "正在离线转写..."
                         active && cancelling -> "松开取消发送"
                         active -> "松开发送 · 上滑取消"
                         else -> "按住 说话"
                     }
+
+                    val voiceHighlight = remember(scope) { InteractiveHighlight(animationScope = scope) }
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(end = 4.dp)
                             .height(40.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(KyantRoundedRectangle(16.dp))
                             .background(surfaceBg)
-                            .border(0.5.dp, palette.border, RoundedCornerShape(14.dp))
+                            .border(
+                                0.7.dp,
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = if (palette.isDark) 0.20f else 0.75f),
+                                        palette.border
+                                    )
+                                ),
+                                KyantRoundedRectangle(16.dp)
+                            )
+                            .then(voiceHighlight.modifier)
                             .pointerInput(Unit) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
                                     val startY = down.position.y
+                                    voiceHighlight.press(down.position)
                                     Haptics.impact(context)
                                     voiceController.updateCancellingBySlideUp(false)
                                     scope.launch { voiceController.startHoldToTalk() }
@@ -347,6 +529,7 @@ fun VoiceInputBar(
                                         val event = awaitPointerEvent(PointerEventPass.Initial)
                                         val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
                                         if (!pointer.pressed) break
+                                        voiceHighlight.move(pointer.position)
                                         val dy = pointer.position.y - startY
                                         val nextCancel = dy < cancelThresholdPx
                                         if (nextCancel != cancelled) {
@@ -357,36 +540,41 @@ fun VoiceInputBar(
                                         pointer.consume()
                                     }
 
-                                    val captured = voiceController.finishHoldToTalk(cancelled = cancelled)
-                                    when (captured) {
-                                        is VoiceCaptureResult.Transcript -> {
-                                            if (appState.autoSendOnVoiceRelease) {
-                                                if (nativeMode) {
-                                                    onNativeSend(captured.text)
+                                    voiceHighlight.release()
+
+                                    val finalCancelled = cancelled
+                                    scope.launch {
+                                        val captured = voiceController.finishHoldToTalk(cancelled = finalCancelled)
+                                        when (captured) {
+                                            is VoiceCaptureResult.Transcript -> {
+                                                if (appState.autoSendOnVoiceRelease) {
+                                                    if (nativeMode) {
+                                                        onNativeSend(captured.text)
+                                                    } else {
+                                                        coordinator.sendMessageToRemote(captured.text, autoSubmit = true)
+                                                    }
+                                                    Haptics.success(context)
                                                 } else {
-                                                    coordinator.sendMessageToRemote(captured.text, autoSubmit = true)
+                                                    isVoiceHoldMode = false
+                                                    draftText = captured.text
                                                 }
-                                                Haptics.success(context)
-                                            } else {
-                                                isVoiceHoldMode = false
-                                                draftText = captured.text
                                             }
-                                        }
-                                        is VoiceCaptureResult.AudioClip -> {
-                                            if (nativeMode) {
-                                                onNativeVoiceAudioCaptured(
-                                                    captured.wavBytes,
-                                                    captured.durationSec,
-                                                    captured.fileName
-                                                )
-                                                Haptics.success(context)
-                                            } else {
-                                                appState.showToast("网页工作台暂不支持直发语音文件，请切换原生工作台")
+                                            is VoiceCaptureResult.AudioClip -> {
+                                                if (nativeMode) {
+                                                    onNativeVoiceAudioCaptured(
+                                                        captured.wavBytes,
+                                                        captured.durationSec,
+                                                        captured.fileName
+                                                    )
+                                                    Haptics.success(context)
+                                                } else {
+                                                    appState.showToast("网页工作台暂不支持直发语音文件，请切换原生工作台")
+                                                }
                                             }
-                                        }
-                                        null -> {
-                                            if (!voiceController.errorMessage.isNullOrEmpty()) {
-                                                appState.showToast(voiceController.errorMessage!!)
+                                            null -> {
+                                                if (!voiceController.errorMessage.isNullOrEmpty()) {
+                                                    appState.showToast(voiceController.errorMessage!!)
+                                                }
                                             }
                                         }
                                     }
@@ -409,37 +597,41 @@ fun VoiceInputBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // 声波 / 键盘模式切换
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                isVoiceHoldMode = !isVoiceHoldMode
-                                if (!isVoiceHoldMode) {
-                                    focusRequester.requestFocus()
-                                } else {
-                                    focusManager.clearFocus(force = true)
-                                    keyboardController?.hide()
+                    val innerBtnTint = if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.72f)
+                    // 声波 / 键盘模式切换（轻液态玻璃圆钮）
+                    LiquidGlassIconButton(
+                        size = 34.dp,
+                        tintColor = innerBtnTint,
+                        onClick = {
+                            isVoiceHoldMode = !isVoiceHoldMode
+                            if (!isVoiceHoldMode) {
+                                focusRequester.requestFocus()
+                            } else {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                if (voiceController.shouldPromptSherpaDownloadOnVoiceEntry()) {
+                                    onPromptSherpaFirstUse()
                                 }
-                            },
-                        contentAlignment = Alignment.Center
+                            }
+                        }
                     ) {
                         Icon(
                             imageVector = if (isVoiceHoldMode) Icons.Rounded.Keyboard else Icons.Rounded.GraphicEq,
                             contentDescription = if (isVoiceHoldMode) "切换为键盘输入" else "切换为按住说话",
                             tint = palette.secondaryText,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // 嵌入式模型选择器（完全对齐 WorkBuddy 底部左置样式）
+                    // 嵌入式模型选择器（iOS 26 胶囊玻璃微药丸）
                     Box(modifier = Modifier.weight(1f)) {
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(Capsule())
+                                .background(innerBtnTint)
+                                .border(0.6.dp, palette.border.copy(alpha = 0.65f), Capsule())
                                 .clickable { openModelMenu() }
-                                .padding(horizontal = 6.dp, vertical = 5.dp),
+                                .padding(horizontal = 9.dp, vertical = 5.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -501,31 +693,27 @@ fun VoiceInputBar(
                         }
                     }
 
-                    // 始终保留的「+」附件入口（任何时候都能追加图片或文件）
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .clickable { openAttachmentDrawer() },
-                        contentAlignment = Alignment.Center
+                    // 始终保留的「+」附件入口（轻液态玻璃圆钮）
+                    LiquidGlassIconButton(
+                        size = 34.dp,
+                        tintColor = innerBtnTint,
+                        onClick = { openAttachmentDrawer() }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "添加附件",
                             tint = palette.secondaryText,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
 
-                    // 右下角主行动按钮（运行中且无待发内容 -> 红色停止；有内容 -> 高亮发送；空白 -> 柔和发送态）
+                    // 右下角强调光泽液态玻璃主行动按钮（停止生成 -> 警示红光泽玻璃；发送 -> 品牌强调光泽玻璃）
                     if (!canSend && nativeMode && isNativeRunning) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(palette.statusRed)
-                                .clickable { onNativeStop() },
-                            contentAlignment = Alignment.Center
+                        LiquidGlassIconButton(
+                            size = 36.dp,
+                            prominent = true,
+                            tintColor = palette.statusRed,
+                            onClick = onNativeStop
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Stop,
@@ -536,16 +724,12 @@ fun VoiceInputBar(
                         }
                     } else {
                         val sendEnabled = canSend && !(nativeMode && isNativeSending)
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (sendEnabled) palette.accentFill
-                                    else palette.accentFill.copy(alpha = if (palette.isDark) 0.22f else 0.14f)
-                                )
-                                .clickable(enabled = sendEnabled) { submitDraft() },
-                            contentAlignment = Alignment.Center
+                        LiquidGlassIconButton(
+                            size = 36.dp,
+                            prominent = true,
+                            tintColor = palette.accentFill,
+                            enabled = sendEnabled,
+                            onClick = { submitDraft() }
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ArrowUpward,
@@ -653,10 +837,13 @@ private fun AttachmentGridActionCard(
     onClick: () -> Unit
 ) {
     val palette = LocalAgyPalette.current
+    val cardShape = KyantRoundedRectangle(18.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.surfaceGroup)
+            .applyLiquidGlassSurface(
+                shape = { cardShape },
+                backdrop = null
+            )
             .clickable { onClick() }
             .padding(vertical = 20.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

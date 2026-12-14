@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,6 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.launch
 import top.pengyg.antiproxy.BuildConfig
 import top.pengyg.antiproxy.model.ALL_COLOR_SCHEMES
@@ -66,6 +68,7 @@ import top.pengyg.antiproxy.model.TunnelStateKind
 import top.pengyg.antiproxy.protocol.AgentCodec
 import top.pengyg.antiproxy.protocol.BoqHttpClient
 import top.pengyg.antiproxy.protocol.RemoteWorkspaceController
+import top.pengyg.antiproxy.speech.SherpaModelManager
 import top.pengyg.antiproxy.state.AppState
 import top.pengyg.antiproxy.ui.theme.LocalAgyPalette
 import top.pengyg.antiproxy.web.WebCoordinator
@@ -78,6 +81,7 @@ fun ProfileTabView(
     appState: AppState,
     coordinator: WebCoordinator,
     controller: RemoteWorkspaceController,
+    sherpaModelManager: SherpaModelManager,
     onRequestLogin: () -> Unit,
     onOpenProxySettings: () -> Unit,
     onToggleWorkspaceMode: () -> Unit,
@@ -118,55 +122,23 @@ fun ProfileTabView(
         else -> appState.tunnelStatus.compactLabel
     }
 
-    Column(
+    val scrollBackdrop = rememberLayerBackdrop {
+        drawRect(palette.pageBackground)
+        drawContent()
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.pageBackground)
     ) {
-        // 顶部标题栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "我的",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.primaryText,
-                modifier = Modifier.weight(1f)
-            )
-            if (hasCookie) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.pillBackground)
-                        .clickable {
-                            controller.refreshRemoteSettings()
-                            scope.launch { coordinator.refreshLatency() }
-                            appState.showToast("正在刷新账号与链路状态")
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
-                        tint = palette.secondaryText,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
-
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .layerBackdrop(scrollBackdrop)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 108.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 76.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // 1. Google 账号资料卡片
@@ -205,17 +177,19 @@ fun ProfileTabView(
                             color = palette.secondaryText
                         )
                         Spacer(modifier = Modifier.padding(top = 2.dp))
-                        Text(
-                            text = "立即登录 Google",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.brandAccent)
-                                .clickable { onRequestLogin() }
-                                .padding(horizontal = 24.dp, vertical = 10.dp)
-                        )
+                        LiquidGlassButton(
+                            onClick = onRequestLogin,
+                            prominent = true,
+                            tintColor = palette.brandAccent,
+                            height = 42.dp,
+                            horizontalPadding = 24.dp
+                        ) {
+                            Text(
+                                text = "立即登录 Google",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -513,6 +487,12 @@ fun ProfileTabView(
                 }
             }
 
+            // 2.5 语音识别引擎与 Sherpa-ONNX 离线模型按需管理
+            VoiceRecognitionSettingsSection(
+                appState = appState,
+                modelManager = sherpaModelManager
+            )
+
             // 3. 客户端快捷偏好
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -534,51 +514,26 @@ fun ProfileTabView(
                             fontSize = 14.sp,
                             color = palette.primaryText
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.pillBackground)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            ALL_COLOR_SCHEMES.forEach { scheme ->
-                                val active = appState.appColorScheme == scheme
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(
-                                            if (active) palette.surfaceGroup else palette.pillBackground.copy(alpha = 0f)
+                        LiquidGlassSegmentedControl(
+                            options = ALL_COLOR_SCHEMES.map { it to it.label },
+                            selectedKey = appState.appColorScheme,
+                            onSelect = { scheme ->
+                                appState.updateAppColorScheme(scheme)
+                                val protoTheme = when (scheme) {
+                                    AppColorScheme.Dark -> 1
+                                    AppColorScheme.Light -> 2
+                                    AppColorScheme.System -> 3
+                                }
+                                if (controller.hasLoadedRemoteSettings) {
+                                    scope.launch {
+                                        controller.updateRemoteUserSetting(
+                                            mapOf(20 to AgentCodec.encodeProtoInt32Field(20, protoTheme)),
+                                            { it.copy(themeMode = protoTheme) }
                                         )
-                                        .clickable {
-                                            appState.updateAppColorScheme(scheme)
-                                            val protoTheme = when (scheme) {
-                                                AppColorScheme.Dark -> 1
-                                                AppColorScheme.Light -> 2
-                                                AppColorScheme.System -> 3
-                                            }
-                                            if (controller.hasLoadedRemoteSettings) {
-                                                scope.launch {
-                                                    controller.updateRemoteUserSetting(
-                                                        mapOf(20 to AgentCodec.encodeProtoInt32Field(20, protoTheme)),
-                                                        { it.copy(themeMode = protoTheme) }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = scheme.label,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) palette.primaryText else palette.secondaryText
-                                    )
+                                    }
                                 }
                             }
-                        }
+                        )
                     }
 
                     HorizontalDivider(
@@ -601,7 +556,7 @@ fun ProfileTabView(
                             color = palette.primaryText,
                             modifier = Modifier.weight(1f)
                         )
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = appState.useNativeWorkspace,
                             onCheckedChange = { desired ->
                                 if (desired != appState.useNativeWorkspace) {
@@ -647,6 +602,50 @@ fun ProfileTabView(
                         }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 )
+            }
+        }
+
+        // 顶部渐隐护盾 + 悬浮液态玻璃顶栏
+        ProgressiveScrollEdgeMist(
+            direction = EdgeMistDirection.TOP,
+            edgeColor = palette.pageBackground,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(82.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "我的",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.primaryText,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasCookie) {
+                LiquidGlassIconButton(
+                    size = 38.dp,
+                    backdrop = scrollBackdrop,
+                    onClick = {
+                        controller.refreshRemoteSettings()
+                        scope.launch { coordinator.refreshLatency() }
+                        appState.showToast("正在刷新账号与链路状态")
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新",
+                        tint = palette.secondaryText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.pengyg.antiproxy.speech.ActiveVoiceCaptureMode
 import top.pengyg.antiproxy.speech.VoiceInputController
 import top.pengyg.antiproxy.ui.theme.LocalAgyPalette
 
@@ -47,8 +48,9 @@ fun VoiceRecordingOverlay(
 ) {
     val palette = LocalAgyPalette.current
     val cancelling = voiceController.isCancellingBySlideUp
+    val transcribing = voiceController.isTranscribing
     val liveText = voiceController.liveTranscript
-    val audioMode = voiceController.isAudioClipMode
+    val captureMode = voiceController.activeCaptureMode
     val durationSec = voiceController.recordingDurationSec
 
     val borderColor by animateColorAsState(
@@ -58,8 +60,10 @@ fun VoiceRecordingOverlay(
 
     val formattedTime = String.format("%d:%02d", durationSec / 60, durationSec % 60)
     val displayTranscript = when {
+        transcribing -> "正在通过 Sherpa-ONNX 离线转写..."
         cancelling -> "松开后本条语音不会发送"
-        audioMode -> "正在录制语音 $formattedTime"
+        captureMode == ActiveVoiceCaptureMode.SHERPA_OFFLINE -> "离线聆听中 $formattedTime"
+        captureMode == ActiveVoiceCaptureMode.WAV_AUDIO_CLIP -> "正在录制语音 $formattedTime"
         liveText.isNotEmpty() -> liveText
         else -> "请直接说出指令..."
     }
@@ -87,9 +91,11 @@ fun VoiceRecordingOverlay(
             )
             Text(
                 text = when {
+                    transcribing -> "Sherpa-ONNX 离线转写"
                     cancelling -> "撤回语音消息"
-                    audioMode -> "原生语音录制"
-                    else -> "实时语音转写"
+                    captureMode == ActiveVoiceCaptureMode.SHERPA_OFFLINE -> "Sherpa-ONNX 离线识别"
+                    captureMode == ActiveVoiceCaptureMode.WAV_AUDIO_CLIP -> "原生语音录制"
+                    else -> "系统实时转写"
                 },
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -103,7 +109,9 @@ fun VoiceRecordingOverlay(
             modifier = Modifier.height(40.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (cancelling) {
+            if (transcribing) {
+                AgentLoadingIndicator(size = 24.dp, color = palette.brandAccent)
+            } else if (cancelling) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "撤回语音指令",
@@ -150,7 +158,12 @@ fun VoiceRecordingOverlay(
 
         // 底部提示微胶囊
         Text(
-            text = if (cancelling) "松开手指即取消" else "松开发送 · 上滑取消",
+            text = when {
+                transcribing -> "本地端侧推理中，请稍候"
+                cancelling -> "松开手指即取消"
+                voiceController.isDraftFillOnly -> "松开填入输入框 · 上滑取消"
+                else -> "松开发送 · 上滑取消"
+            },
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = if (cancelling) palette.statusRed else palette.secondaryText,

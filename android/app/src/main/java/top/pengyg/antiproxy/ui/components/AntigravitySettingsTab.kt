@@ -52,7 +52,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -76,6 +75,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.shapes.RoundedRectangle as KyantRoundedRectangle
 import kotlinx.coroutines.launch
 import top.pengyg.antiproxy.BuildConfig
 import top.pengyg.antiproxy.model.ALL_COLOR_SCHEMES
@@ -149,105 +151,23 @@ fun AntigravitySettingsTab(
         else -> "设置"
     }
 
-    Column(
+    val scrollBackdrop = rememberLayerBackdrop {
+        drawRect(palette.pageBackground)
+        drawContent()
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.pageBackground)
     ) {
-        // 顶栏（总览显示「设置」与同步状态；二级子页显示返回箭头 + 分节/项目名）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (isSubPage) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.pillBackground)
-                        .clickable {
-                            if (selectedProject != null) {
-                                onSelectProject(null)
-                            } else {
-                                onSelectSection(null)
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回设置列表",
-                        tint = palette.primaryText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = headerTitle,
-                    fontSize = if (!isSubPage) 22.sp else 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.primaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val hostHint = when {
-                    controller.selectedInstanceName.isNotEmpty() && controller.hasLoadedRemoteSettings ->
-                        "已同步至 ${controller.selectedInstanceName}"
-                    controller.selectedInstanceName.isNotEmpty() ->
-                        "正在连接 ${controller.selectedInstanceName}..."
-                    else -> "未连接远程电脑主机（部分为本机设置）"
-                }
-                Text(
-                    text = hostHint,
-                    fontSize = 11.5.sp,
-                    color = palette.tertiaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (controller.isSavingRemoteSetting || controller.isSavingProject) {
-                AgentLoadingIndicator(
-                    size = 16.dp,
-                    color = palette.primaryText
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(palette.pillBackground)
-                        .clickable {
-                            controller.refreshRemoteSettings()
-                            appState.showToast("正在同步远端设置与项目")
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新远端设置",
-                        tint = palette.secondaryText,
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-        }
-
         Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .fillMaxSize()
+                .layerBackdrop(scrollBackdrop)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 108.dp),
+                .padding(start = 18.dp, end = 18.dp, top = 78.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             when {
@@ -325,6 +245,97 @@ fun AntigravitySettingsTab(
                         settings = settings,
                         onSelectSection = onSelectSection,
                         onSelectProject = onSelectProject
+                    )
+                }
+            }
+        }
+
+        // 顶部柔雾护盾 + 悬浮液态玻璃顶栏
+        ProgressiveScrollEdgeMist(
+            direction = EdgeMistDirection.TOP,
+            edgeColor = palette.pageBackground,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(86.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isSubPage) {
+                LiquidGlassIconButton(
+                    size = 38.dp,
+                    backdrop = scrollBackdrop,
+                    onClick = {
+                        if (selectedProject != null) {
+                            onSelectProject(null)
+                        } else {
+                            onSelectSection(null)
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回设置列表",
+                        tint = palette.primaryText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = headerTitle,
+                    fontSize = if (!isSubPage) 22.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val hostHint = when {
+                    controller.selectedInstanceName.isNotEmpty() && controller.hasLoadedRemoteSettings ->
+                        "已同步至 ${controller.selectedInstanceName}"
+                    controller.selectedInstanceName.isNotEmpty() ->
+                        "正在连接 ${controller.selectedInstanceName}..."
+                    else -> "未连接远程电脑主机（部分为本机设置）"
+                }
+                Text(
+                    text = hostHint,
+                    fontSize = 11.5.sp,
+                    color = palette.tertiaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (controller.isSavingRemoteSetting || controller.isSavingProject) {
+                AgentLoadingIndicator(
+                    size = 16.dp,
+                    color = palette.primaryText
+                )
+            } else {
+                LiquidGlassIconButton(
+                    size = 38.dp,
+                    backdrop = scrollBackdrop,
+                    onClick = {
+                        controller.refreshRemoteSettings()
+                        appState.showToast("正在同步远端设置与项目")
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "刷新远端设置",
+                        tint = palette.secondaryText,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -2002,12 +2013,13 @@ private fun SettingSectionBlock(
 @Composable
 internal fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalAgyPalette.current
+    val cardShape = KyantRoundedRectangle(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .background(palette.surfaceGroup)
-            .border(0.5.dp, palette.border, RoundedCornerShape(16.dp)),
+            .border(0.5.dp, palette.border, cardShape),
         content = content
     )
 }
@@ -2053,7 +2065,7 @@ private fun SettingsSwitchRow(
                 )
             }
         }
-        Switch(
+        LiquidGlassSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange
         )
@@ -2106,37 +2118,10 @@ private fun <T> SettingsSegmentedRow(
             fontSize = 14.sp,
             color = palette.primaryText
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(palette.pillBackground)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            options.forEach { (key, title) ->
-                val active = key == selectedKey
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(
-                            if (active) palette.surfaceGroup else palette.pillBackground.copy(alpha = 0f)
-                        )
-                        .clickable { onSelect(key) }
-                        .padding(vertical = 7.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (active) palette.primaryText else palette.secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
+        LiquidGlassSegmentedControl(
+            options = options,
+            selectedKey = selectedKey,
+            onSelect = onSelect
+        )
     }
 }

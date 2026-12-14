@@ -1683,7 +1683,8 @@ object AgentCodec {
         observed: ObservedModelConfig?,
         summaryPlanExecute: Boolean,
         models: List<RemoteModelOption>,
-        roots: List<ModelMenuNode>
+        roots: List<ModelMenuNode>,
+        currentSelection: ModelSelection? = null
     ): ModelSelection? {
         if (models.isEmpty() || roots.isEmpty()) return null
         val enabledModels = models.filter { !it.disabled }.ifEmpty { models }
@@ -1792,8 +1793,18 @@ object AgentCodec {
                     }
                 }
 
-                // 若服务端明确标注了 planExecute（或存在 executionModelEnum），按 Medium > 推荐 > 非默认 首选落位 Orchestrator
+                // 若未能匹配到具体 Planner（常见于：1) 切回会话首帧空信号；2) 执行阶段临时覆写为底层执行器如 Hydrogen XHigh）
+                // 优先保留当前已选中的 Orchestrator 模型与思考深度（如 Extra High），严禁无故降级回退为 Medium
                 if (summaryPlanExecute || obs.executionModelEnum > 0) {
+                    if (currentSelection != null &&
+                        currentSelection.isOrchestrator &&
+                        currentSelection.orchestratorPlanner != null
+                    ) {
+                        return currentSelection
+                    }
+                    if (!obs.hasAnySignal && currentSelection != null) {
+                        return null
+                    }
                     val nonDefaultOrch = orchLeaves.filterNot { it.nodeKey.equals("orch_default", ignoreCase = true) }
                     val preferredDefault = nonDefaultOrch.firstOrNull {
                         it.selection.compactBadge.contains("Medium", ignoreCase = true)
@@ -2262,7 +2273,17 @@ object AgentCodec {
                 else -> r.skipField(tag.wireType)
             }
         }
+        // 执行阶段 override (field 17) 可能临时被覆写为底层执行模型（plan == exec，如 Hydrogen XHigh）；
+        // 若会话配置 cascade (field 10) 保留了明确的独立 Planner（plan != exec），优先保留会话级 Planner 不被执行器顶掉
+        val overrideIsPureExecutor = execOverrideObs != null &&
+            execOverrideObs.planModelEnum > 0 &&
+            execOverrideObs.executionModelEnum > 0 &&
+            execOverrideObs.planModelEnum == execOverrideObs.executionModelEnum
+        val cascadeHasDistinctPlanner = execCascadeObs != null &&
+            execCascadeObs.planModelEnum > 0 &&
+            execCascadeObs.planModelEnum != execOverrideObs?.executionModelEnum
         val preferredExec = when {
+            overrideIsPureExecutor && cascadeHasDistinctPlanner -> execCascadeObs
             execOverrideObs != null && execOverrideObs.hasAnySignal -> execOverrideObs
             execCascadeObs != null && execCascadeObs.hasAnySignal -> execCascadeObs
             else -> null

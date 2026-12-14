@@ -73,7 +73,15 @@ jobs:
           echo "display_version=$DISPLAY_VER" >> "$GITHUB_OUTPUT"
           echo "构建版本: $DISPLAY_VER"
 
-      - name: 配置 JDK 25
+      - name: 配置 JDK 17 (供 Android sdkmanager 使用)
+        id: jdk17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 配置 JDK 25 (供 Gradle Daemon 与构建工具链使用)
+        id: jdk25
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
@@ -88,14 +96,37 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 配置 Android SDK 与最新 Cmdline Tools
-        uses: android-actions/setup-android@v3
+      - name: 缓存 Android SDK (API 37.0 & Build Tools 36.0.0)
+        id: cache-sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/android-sdk
+          key: android-sdk-37.0-bt36.0.0-v1
 
       - name: 安装 Android SDK 37.0 与 Build Tools 36.0.0
         shell: bash
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+          set -euo pipefail
+          SDK_ROOT="${{ runner.temp }}/android-sdk"
+          mkdir -p "$SDK_ROOT"
+          if [ "${{ steps.cache-sdk.outputs.cache-hit }}" != "true" ] || [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            TOOLS_ZIP="${{ runner.temp }}/cmdline-tools.zip"
+            curl -fL --retry 3 "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip" -o "$TOOLS_ZIP"
+            rm -rf "$SDK_ROOT/cmdline-tools"
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            unzip -q "$TOOLS_ZIP" -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+            rm -f "$TOOLS_ZIP"
+
+            SDK_MANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            export JAVA_HOME="${{ steps.jdk17.outputs.path }}"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | "$SDK_MANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+            "$SDK_MANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - name: 缓存纯 Go 原生守护核心 libxraydaemon.so
         id: cache-xray

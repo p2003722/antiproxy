@@ -17,6 +17,16 @@ import { WebCoordinator } from '../web/WebCoordinator';
 export struct VoiceInputBar {
   @Param voiceController: VoiceInputController = new VoiceInputController();
   @Param coordinator: WebCoordinator = new WebCoordinator();
+  @Param nativeMode: boolean = false;
+  @Param isNativeRunning: boolean = false;
+  @Param isNativeSending: boolean = false;
+  @Param nativeAttachments: RemoteAttachment[] = [];
+  @Event onNativeSend: (text: string) => void = () => {};
+  @Event onNativeStop: () => void = () => {};
+  @Event onNativePickAttachment: () => void = () => {};
+  @Event onNativeRemoveAttachment: (index: number) => void = () => {};
+  @Event onNativeSelectModel: (label: string) => void = () => {};
+  @Event onNativeRefreshModels: () => void = () => {};
 
   @Local isKeyboardMode: boolean = false;
   @Local draftText: string = '';
@@ -29,6 +39,10 @@ export struct VoiceInputBar {
   private readonly outerRadius: number = 26;
   private readonly containerPadding: number = 5;
   private readonly innerRadius: number = 21;
+
+  private effectiveAttachments(): RemoteAttachment[] {
+    return this.nativeMode ? this.nativeAttachments : appState.pendingAttachments;
+  }
 
   private getModelOptions(): string[] {
     return appState.availableModels.length > 0
@@ -50,15 +64,23 @@ export struct VoiceInputBar {
             .selectIcon(true)
             .onClick(() => {
               appState.activeModelName = option;
-              this.coordinator.selectModel(option);
+              if (this.nativeMode) {
+                this.onNativeSelectModel(option);
+              } else {
+                this.coordinator.selectModel(option);
+              }
             })
         }, (option: string) => option)
       }
 
       MenuItemGroup() {
-        MenuItem({ content: '刷新网页可用模型列表' })
+        MenuItem({ content: this.nativeMode ? '同步远端可用模型列表' : '刷新网页可用模型列表' })
           .onClick(() => {
-            this.coordinator.refreshModelOptions();
+            if (this.nativeMode) {
+              this.onNativeRefreshModels();
+            } else {
+              this.coordinator.refreshModelOptions();
+            }
           })
       }
     }
@@ -109,7 +131,11 @@ export struct VoiceInputBar {
       .border({ width: 0.5, color: '#4DFFFFFF' })
       .offset({ x: 5, y: -5 })
       .onClick(() => {
-        this.coordinator.removeAttachment(index);
+        if (this.nativeMode) {
+          this.onNativeRemoveAttachment(index);
+        } else {
+          this.coordinator.removeAttachment(index);
+        }
       })
     }
     .padding({ top: 6, right: 5 })
@@ -131,19 +157,27 @@ export struct VoiceInputBar {
     return this.voiceController.isCancellingBySlideUp ? '松开取消发送' : '松开 立即发送';
   }
 
+  private dispatchTextMessage(text: string): void {
+    if (this.nativeMode) {
+      this.onNativeSend(text);
+    } else {
+      this.coordinator.sendMessageToRemote(text, true);
+    }
+  }
+
   private submitDraftText(): void {
     const trimmed = this.draftText.trim();
-    if (trimmed.length === 0) {
+    if (trimmed.length === 0 && (!this.nativeMode || this.nativeAttachments.length === 0)) {
       return;
     }
-    this.coordinator.sendMessageToRemote(trimmed, true);
+    this.dispatchTextMessage(trimmed);
     this.draftText = '';
     Haptics.success();
   }
 
   private handleQuickCommand(cmd: QuickSlashCommand): void {
     if (cmd.autoSubmit) {
-      this.coordinator.sendMessageToRemote(cmd.commandText, true);
+      this.dispatchTextMessage(cmd.commandText);
       Haptics.success();
     } else {
       this.draftText = cmd.commandText;
@@ -224,7 +258,7 @@ export struct VoiceInputBar {
         if (recognized !== null && recognized.length > 0) {
           Haptics.success();
           if (appState.autoSendOnVoiceRelease) {
-            this.coordinator.sendMessageToRemote(recognized, true);
+            this.dispatchTextMessage(recognized);
           } else {
             this.draftText = recognized;
             this.switchToKeyboardAndFocus();
@@ -239,10 +273,10 @@ export struct VoiceInputBar {
   build() {
     Column({ space: 8 }) {
       // 0. 附件缩略图预览条
-      if (appState.pendingAttachments.length > 0) {
+      if (this.effectiveAttachments().length > 0) {
         Scroll() {
           Row({ space: 10 }) {
-            ForEach(appState.pendingAttachments, (item: RemoteAttachment, index: number) => {
+            ForEach(this.effectiveAttachments(), (item: RemoteAttachment, index: number) => {
               this.AttachmentThumbnailCard(item, index)
             }, (item: RemoteAttachment) => item.id)
           }
@@ -334,7 +368,11 @@ export struct VoiceInputBar {
         .borderRadius(this.innerRadius)
         .backgroundColor($r('app.color.agy_fill_weak'))
         .onClick(() => {
-          this.coordinator.triggerAttachmentPicker();
+          if (this.nativeMode) {
+            this.onNativePickAttachment();
+          } else {
+            this.coordinator.triggerAttachmentPicker();
+          }
         })
 
         // 键盘 / 语音模式切换
@@ -380,28 +418,49 @@ export struct VoiceInputBar {
               this.submitDraftText();
             })
 
-          Stack() {
-            SymbolGlyph($r('sys.symbol.arrow_up'))
-              .fontSize(16)
-              .fontWeight(FontWeight.Bold)
-              .fontColor([
-                this.draftText.trim().length > 0
-                  ? $r('app.color.agy_on_primary')
-                  : $r('app.color.agy_text_tertiary')
-              ])
+          if (this.nativeMode && this.isNativeRunning && this.draftText.trim().length === 0 && this.nativeAttachments.length === 0) {
+            Stack() {
+              Row()
+                .width(12)
+                .height(12)
+                .borderRadius(3)
+                .backgroundColor($r('app.color.agy_on_primary'))
+            }
+            .width(this.controlHeight)
+            .height(this.controlHeight)
+            .borderRadius(this.innerRadius)
+            .backgroundColor($r('app.color.agy_red'))
+            .onClick(() => {
+              this.onNativeStop();
+            })
+          } else {
+            Stack() {
+              if (this.nativeMode && this.isNativeSending) {
+                LoadingProgress().width(18).height(18).color($r('app.color.agy_on_primary'))
+              } else {
+                SymbolGlyph($r('sys.symbol.arrow_up'))
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor([
+                    (this.draftText.trim().length > 0 || (this.nativeMode && this.nativeAttachments.length > 0))
+                      ? $r('app.color.agy_on_primary')
+                      : $r('app.color.agy_text_tertiary')
+                  ])
+              }
+            }
+            .width(this.controlHeight)
+            .height(this.controlHeight)
+            .borderRadius(this.innerRadius)
+            .backgroundColor(
+              (this.draftText.trim().length > 0 || (this.nativeMode && this.nativeAttachments.length > 0))
+                ? $r('app.color.agy_primary')
+                : $r('app.color.agy_fill_weak')
+            )
+            .enabled(!this.isNativeSending && (this.draftText.trim().length > 0 || (this.nativeMode && this.nativeAttachments.length > 0)))
+            .onClick(() => {
+              this.submitDraftText();
+            })
           }
-          .width(this.controlHeight)
-          .height(this.controlHeight)
-          .borderRadius(this.innerRadius)
-          .backgroundColor(
-            this.draftText.trim().length > 0
-              ? $r('app.color.agy_primary')
-              : $r('app.color.agy_fill_weak')
-          )
-          .enabled(this.draftText.trim().length > 0)
-          .onClick(() => {
-            this.submitDraftText();
-          })
         } else {
           // 微信级按住说话触控条
           Row({ space: 8 }) {
@@ -442,6 +501,23 @@ export struct VoiceInputBar {
           .onTouch((ev: TouchEvent) => {
             this.handleVoiceTouch(ev);
           })
+
+          if (this.nativeMode && this.isNativeRunning) {
+            Stack() {
+              Row()
+                .width(12)
+                .height(12)
+                .borderRadius(3)
+                .backgroundColor($r('app.color.agy_on_primary'))
+            }
+            .width(this.controlHeight)
+            .height(this.controlHeight)
+            .borderRadius(this.innerRadius)
+            .backgroundColor($r('app.color.agy_red'))
+            .onClick(() => {
+              this.onNativeStop();
+            })
+          }
         }
       }
       .alignItems(VerticalAlign.Bottom)

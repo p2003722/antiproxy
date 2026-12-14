@@ -12,6 +12,8 @@ export class StorageKeys {
   static readonly APP_COLOR_SCHEME: string = 'agy.public.appColorScheme';
   static readonly HAS_COMPLETED_ONBOARDING: string = 'agy.public.hasCompletedOnboarding';
   static readonly SUB_URL: string = 'agy.public.subURL';
+  static readonly USE_NATIVE_WORKSPACE: string = 'agy.public.useNativeWorkspace';
+  static readonly LAST_INSTANCE_UUID: string = 'agy.public.lastInstanceUuid';
 }
 
 export class AppConstants {
@@ -29,4 +31,5 @@ export class AppConstants {
   static readonly MAX_ATTACHMENT_BYTES: number = 15 * 1024 * 1024;
   static readonly DEFAULT_ANDROID_CHROME_UA: string =
     'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36';
+  static readonly ANTIGRAVITY_REMOTE_UA: string = 'Antigravity/2.40.0 HarmonyOS';
 }

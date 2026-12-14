@@ -34,6 +34,8 @@ export class AppState {
   @Trace hasCompletedOnboarding: boolean = false;
   @Trace showOnboardingSheet: boolean = false;
   @Trace useNativeInputBar: boolean = true;
+  @Trace useNativeWorkspace: boolean = true;
+  @Trace lastInstanceUuid: string = '';
   @Trace autoSendOnVoiceRelease: boolean = true;
   @Trace appColorScheme: AppColorScheme = AppColorScheme.System;
   @Trace systemIsDark: boolean = false;
@@ -148,6 +150,8 @@ export class AppState {
       this.showOnboardingSheet = !completed;
 
       this.useNativeInputBar = p.getSync(StorageKeys.USE_NATIVE_INPUT_BAR, true) as boolean;
+      this.useNativeWorkspace = p.getSync(StorageKeys.USE_NATIVE_WORKSPACE, true) as boolean;
+      this.lastInstanceUuid = p.getSync(StorageKeys.LAST_INSTANCE_UUID, '') as string;
       this.autoSendOnVoiceRelease = p.getSync(StorageKeys.AUTO_SEND_ON_VOICE_RELEASE, true) as boolean;
       this.subscriptionURL = p.getSync(StorageKeys.SUB_URL, '') as string;
 
@@ -246,6 +250,52 @@ export class AppState {
   setUseNativeInputBar(enabled: boolean): void {
     this.useNativeInputBar = enabled;
     this.saveBool(StorageKeys.USE_NATIVE_INPUT_BAR, enabled);
+  }
+
+  setUseNativeWorkspace(enabled: boolean): void {
+    this.useNativeWorkspace = enabled;
+    this.saveBool(StorageKeys.USE_NATIVE_WORKSPACE, enabled);
+  }
+
+  setLastInstanceUuid(uuid: string): void {
+    this.lastInstanceUuid = uuid;
+    this.saveString(StorageKeys.LAST_INSTANCE_UUID, uuid);
+  }
+
+  recordNativeInstance(uuid: string, hostName: string): void {
+    if (uuid.length === 0) {
+      return;
+    }
+    const targetUrl = `${AppConstants.OFFICIAL_PORTAL_URL}/r/${uuid}`;
+    const list = this.rememberedDevices.slice();
+    let foundIdx = -1;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].deviceSlug === uuid) {
+        foundIdx = i;
+        break;
+      }
+    }
+    const displayName = hostName.trim().length > 0 ? hostName.trim() : `远程主机 ${uuid.slice(0, 8)}`;
+    if (foundIdx >= 0) {
+      const prev = list[foundIdx];
+      list.splice(foundIdx, 1);
+      list.unshift({
+        deviceSlug: uuid,
+        displayName: displayName,
+        lastProjectName: prev.lastProjectName,
+        lastURLString: targetUrl,
+        lastVisitedAt: Date.now()
+      });
+    } else {
+      list.unshift({
+        deviceSlug: uuid,
+        displayName: displayName,
+        lastProjectName: '',
+        lastURLString: targetUrl,
+        lastVisitedAt: Date.now()
+      });
+    }
+    this.setRememberedDevices(list);
   }
 
   setAutoSendOnVoiceRelease(enabled: boolean): void {

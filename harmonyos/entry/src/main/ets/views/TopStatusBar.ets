@@ -1,5 +1,6 @@
 import { AppConstants } from '../common/Constants';
 import { RememberedDevice } from '../model/RemoteModels';
+import { RemoteWorkspaceController } from '../protocol/RemoteWorkspaceController';
 import { appState } from '../state/AppState';
 import { WebCoordinator } from '../web/WebCoordinator';
 import { statusColorResource } from './Styles';
@@ -10,7 +11,11 @@ import { statusColorResource } from './Styles';
 @ComponentV2
 export struct TopStatusBar {
   @Param coordinator: WebCoordinator = new WebCoordinator();
+  @Param remoteController: RemoteWorkspaceController | null = null;
+  @Param isShowingWebLogin: boolean = false;
   @Event onOpenSettings: () => void = () => {};
+  @Event onToggleWorkspaceMode: () => void = () => {};
+  @Event onScrollToApproval: () => void = () => {};
   @Local pressedKey: string = '';
 
   @Builder
@@ -42,7 +47,7 @@ export struct TopStatusBar {
 
   build() {
     Column() {
-      Row({ space: 6 }) {
+      Row({ space: 4 }) {
         // 1. 左侧：精简链路状态与等宽毫秒延迟
         Row({ space: 5 }) {
           Row()
@@ -58,9 +63,10 @@ export struct TopStatusBar {
             .fontFeature('"tnum" 1')
             .maxLines(1)
         }
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .padding({ left: 8, right: 8, top: 5, bottom: 5 })
         .backgroundColor($r('app.color.agy_fill_weak'))
         .borderRadius(999)
+        .flexShrink(0)
         .scale({ x: this.pressedKey === 'status' ? 0.95 : 1, y: this.pressedKey === 'status' ? 0.95 : 1 })
         .onTouch((ev) => {
           if (ev.type === TouchType.Down) {
@@ -73,76 +79,105 @@ export struct TopStatusBar {
           this.onOpenSettings();
         })
 
-        // 2. 中部：远程设备记忆快速切换菜单
+        // 2. 中部动态容器：网页模式设备切换 + 待审批标记，受 layoutWeight(1) 与 clip 约束确保右侧按钮永不溢出
         Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.computer'))
-            .fontSize(11)
-            .fontColor([$r('app.color.agy_text_secondary')])
+          if (!appState.useNativeWorkspace || this.isShowingWebLogin) {
+            Row({ space: 3 }) {
+              SymbolGlyph($r('sys.symbol.computer'))
+                .fontSize(11)
+                .fontColor([$r('app.color.agy_text_secondary')])
+                .flexShrink(0)
 
-          Text(appState.currentActiveDevice()?.displayName ?? '设备大厅')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.agy_text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 112 })
+              Text(appState.currentActiveDevice()?.displayName ?? '设备大厅')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.agy_text_secondary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
 
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(9)
-            .fontWeight(FontWeight.Bold)
-            .fontColor([$r('app.color.agy_text_tertiary')])
-        }
-        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-        .backgroundColor($r('app.color.agy_fill_faint'))
-        .borderRadius(999)
-        .bindMenu(this.DeviceMenuBuilder())
-
-        if (appState.hasPendingApproval) {
-          Row({ space: 4 }) {
-            Row()
-              .width(6)
-              .height(6)
-              .borderRadius(999)
-              .backgroundColor($r('app.color.agy_orange'))
-            Text('待审批')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.agy_orange'))
-              .maxLines(1)
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(9)
+                .fontWeight(FontWeight.Bold)
+                .fontColor([$r('app.color.agy_text_tertiary')])
+                .flexShrink(0)
+            }
+            .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.agy_fill_faint'))
+            .borderRadius(999)
+            .flexShrink(1)
+            .bindMenu(this.DeviceMenuBuilder())
           }
-          .padding({ left: 9, right: 9, top: 6, bottom: 6 })
-          .backgroundColor('#24FF9500')
-          .borderRadius(999)
-          .onClick(() => {
-            this.coordinator.scrollToApprovalOrBottom();
-          })
+
+          if (appState.hasPendingApproval) {
+            Row({ space: 4 }) {
+              Row()
+                .width(6)
+                .height(6)
+                .borderRadius(999)
+                .backgroundColor($r('app.color.agy_orange'))
+              Text('待审批')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.agy_orange'))
+                .maxLines(1)
+            }
+            .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+            .backgroundColor('#24FF9500')
+            .borderRadius(999)
+            .flexShrink(0)
+            .onClick(() => {
+              if (appState.useNativeWorkspace && !this.isShowingWebLogin) {
+                this.onScrollToApproval();
+              } else {
+                this.coordinator.scrollToApprovalOrBottom();
+              }
+            })
+          }
         }
+        .layoutWeight(1)
+        .clip(true)
 
-        Blank().layoutWeight(1)
-
-        // 3. 右侧操作触发器（34vp 舒适点击区域）
+        // 3. 右侧操作触发器（原生/网页切换 + 刷新 + 设置）
         Row({ space: 2 }) {
+          Text(appState.useNativeWorkspace && !this.isShowingWebLogin ? '网页' : '原生')
+            .fontSize(11.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.agy_primary'))
+            .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+            .backgroundColor($r('app.color.agy_fill_faint'))
+            .borderRadius(999)
+            .onClick(() => {
+              this.onToggleWorkspaceMode();
+            })
+
           this.IconTrigger(
             'refresh',
             $r('sys.symbol.arrow_clockwise'),
             false,
             () => {
-              this.coordinator.reloadPage();
+              if (appState.useNativeWorkspace && !this.isShowingWebLogin && this.remoteController !== null) {
+                this.remoteController.startOrRefresh().catch(() => {});
+              } else {
+                this.coordinator.reloadPage();
+              }
               this.coordinator.refreshLatency().catch(() => {});
             }
           )
 
-          this.IconTrigger(
-            'toggleInput',
-            $r('sys.symbol.waveform_circle'),
-            appState.useNativeInputBar,
-            () => {
-              const nextVal = !appState.useNativeInputBar;
-              appState.setUseNativeInputBar(nextVal);
-              this.coordinator.syncNativeInputBarMode(nextVal);
-              appState.showToast(nextVal ? '已启用原生悬浮输入岛' : '已恢复网页原生输入框');
-            }
-          )
+          if (!appState.useNativeWorkspace || this.isShowingWebLogin) {
+            this.IconTrigger(
+              'toggleInput',
+              $r('sys.symbol.waveform_circle'),
+              appState.useNativeInputBar,
+              () => {
+                const nextVal = !appState.useNativeInputBar;
+                appState.setUseNativeInputBar(nextVal);
+                this.coordinator.syncNativeInputBarMode(nextVal);
+                appState.showToast(nextVal ? '已启用原生悬浮输入岛' : '已恢复网页原生输入框');
+              }
+            )
+          }
 
           this.IconTrigger(
             'settings',
@@ -153,9 +188,10 @@ export struct TopStatusBar {
             }
           )
         }
+        .flexShrink(0)
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
       .backgroundColor($r('app.color.agy_background'))
 
       Divider()
@@ -169,13 +205,13 @@ export struct TopStatusBar {
   IconTrigger(key: string, symbolRes: Resource, active: boolean, onTap: () => void) {
     Stack() {
       SymbolGlyph(symbolRes)
-        .fontSize(16)
+        .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor([active ? $r('app.color.agy_primary') : $r('app.color.agy_text_secondary')])
     }
-    .width(34)
-    .height(34)
-    .borderRadius(17)
+    .width(30)
+    .height(30)
+    .borderRadius(15)
     .scale({ x: this.pressedKey === key ? 0.92 : 1, y: this.pressedKey === key ? 0.92 : 1 })
     .onTouch((ev) => {
       if (ev.type === TouchType.Down) {

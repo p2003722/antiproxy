@@ -3,6 +3,21 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+fun resolveGitCommitHash(projectDir: java.io.File): String = try {
+    val proc = ProcessBuilder("git", "rev-parse", "--short=7", "HEAD")
+        .directory(projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val hash = proc.inputStream.bufferedReader().readText().trim()
+    if (proc.waitFor() == 0 && hash.matches(Regex("^[0-9a-fA-F]{7,12}$"))) hash else "local"
+} catch (_: Throwable) {
+    "local"
+}
+
+val appBaseVersionName = "1.1.0"
+val gitCommitHash = resolveGitCommitHash(rootProject.projectDir)
+val appVersionDisplay = "v$appBaseVersionName (build $gitCommitHash)"
+
 android {
     namespace = "top.pengyg.antiproxy"
     compileSdk = 37
@@ -12,8 +27,11 @@ android {
         applicationId = "top.pengyg.antiproxy"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "$appBaseVersionName (build $gitCommitHash)"
+        buildConfigField("String", "BASE_VERSION_NAME", "\"$appBaseVersionName\"")
+        buildConfigField("String", "GIT_COMMIT_HASH", "\"$gitCommitHash\"")
+        buildConfigField("String", "VERSION_DISPLAY", "\"$appVersionDisplay\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -24,6 +42,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,6 +81,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
@@ -70,6 +90,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("io.github.kyant0:backdrop:1.0.6")
+    implementation("io.github.kyant0:shapes:1.2.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

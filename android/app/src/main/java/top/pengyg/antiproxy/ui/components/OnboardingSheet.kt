@@ -25,7 +25,6 @@ import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.UnfoldMore
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -252,9 +251,8 @@ fun OnboardingSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             if (isFetching) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                                AgentLoadingIndicator(
+                                    size = 16.dp,
                                     color = palette.primaryText
                                 )
                             } else {

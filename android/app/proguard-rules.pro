@@ -10,6 +10,7 @@
     <methods>;
 }
 
-# 保留代理模型与 JSON 解析核心类签名（便于反射与调试堆栈排查）
+# 保留代理模型、原生协议模型与 JSON 解析核心类签名（便于反射与调试堆栈排查）
 -keep class top.pengyg.antiproxy.model.** { *; }
+-keep class top.pengyg.antiproxy.protocol.** { *; }
 -keepattributes SourceFile,LineNumberTable

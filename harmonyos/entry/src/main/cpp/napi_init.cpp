@@ -1,4 +1,7 @@
 #include "napi/native_api.h"
+#include <web/arkweb_error_code.h>
+#include <web/arkweb_interface.h>
+#include <web/arkweb_scheme_handler.h>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -155,6 +158,58 @@ napi_value InvokeAsync(napi_env env, napi_callback_info info) {
     return promise;
 }
 
+// 同步读取 ArkWeb Cookie（支持包含 HttpOnly，用于 Boq HTTP 中继复用登录态）
+napi_value FetchWebCookie(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    std::string url;
+    if (argc < 1 || !ReadUtf8String(env, args[0], url) || url.empty()) {
+        napi_value emptyOut = nullptr;
+        napi_create_string_utf8(env, "", 0, &emptyOut);
+        return emptyOut;
+    }
+
+    bool incognito = false;
+    if (argc >= 2) {
+        napi_valuetype valType = napi_undefined;
+        if (napi_typeof(env, args[1], &valType) == napi_ok && valType == napi_boolean) {
+            napi_get_value_bool(env, args[1], &incognito);
+        }
+    }
+
+    bool includeHttpOnly = true;
+    if (argc >= 3) {
+        napi_valuetype valType = napi_undefined;
+        if (napi_typeof(env, args[2], &valType) == napi_ok && valType == napi_boolean) {
+            napi_get_value_bool(env, args[2], &includeHttpOnly);
+        }
+    }
+
+    auto* api = reinterpret_cast<ArkWeb_CookieManagerAPI*>(
+        OH_ArkWeb_GetNativeAPI(ARKWEB_NATIVE_COOKIE_MANAGER));
+    if (api == nullptr || ARKWEB_MEMBER_MISSING(api, fetchCookieSync)) {
+        napi_value emptyOut = nullptr;
+        napi_create_string_utf8(env, "", 0, &emptyOut);
+        return emptyOut;
+    }
+
+    char* cookieVal = nullptr;
+    ArkWeb_ErrorCode code = api->fetchCookieSync(url.c_str(), incognito, includeHttpOnly, &cookieVal);
+    std::string result;
+    if (code == ARKWEB_SUCCESS && cookieVal != nullptr) {
+        result.assign(cookieVal);
+    }
+    if (cookieVal != nullptr) {
+        OH_ArkWeb_ReleaseString(cookieVal);
+    }
+
+    napi_value out = nullptr;
+    napi_create_string_utf8(env, result.c_str(), result.size(), &out);
+    return out;
+}
+
 } // namespace
 
 EXTERN_C_START
@@ -162,6 +217,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"invoke", nullptr, InvokeSync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"invokeAsync", nullptr, InvokeAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"fetchWebCookie", nullptr, FetchWebCookie, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 拍照临时照片缓存目录，仅供 FileProvider 授权系统相机写入与本应用读取 -->
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
+</paths>

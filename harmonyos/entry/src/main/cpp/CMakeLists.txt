@@ -10,4 +10,4 @@ add_library(xray SHARED IMPORTED)
 set_target_properties(xray PROPERTIES IMPORTED_LOCATION ${XRAY_LIB})
 
 add_library(xraybridge SHARED napi_init.cpp)
-target_link_libraries(xraybridge PUBLIC libace_napi.z.so libhilog_ndk.z.so xray)
+target_link_libraries(xraybridge PUBLIC libace_napi.z.so libhilog_ndk.z.so libohweb.so xray)

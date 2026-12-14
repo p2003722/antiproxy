@@ -58,6 +58,20 @@ class AppState(context: Context) {
     var systemIsDark by mutableStateOf(false)
     var subscriptionURL by mutableStateOf("")
         private set
+    var useNativeWorkspace by mutableStateOf(true)
+        private set
+    var lastInstanceUuid by mutableStateOf("")
+        private set
+    var lastInstanceName by mutableStateOf("")
+        private set
+    var lastCascadeId by mutableStateOf("")
+        private set
+    var lastCascadeTitle by mutableStateOf("")
+        private set
+    var lastCascadeStepCount by mutableStateOf(0)
+        private set
+    var lastWorkspaceUri by mutableStateOf("")
+        private set
 
     var tunnelStatus by mutableStateOf(TunnelStatus.idle())
     var pageProgress by mutableFloatStateOf(0f)
@@ -153,8 +167,17 @@ class AppState(context: Context) {
 
         useNativeInputBar = prefs.getBoolean(StorageKeys.USE_NATIVE_INPUT_BAR, true)
         autoSendOnVoiceRelease = prefs.getBoolean(StorageKeys.AUTO_SEND_ON_VOICE_RELEASE, true)
+        useNativeWorkspace = prefs.getBoolean(StorageKeys.USE_NATIVE_WORKSPACE, true)
+        lastInstanceUuid = prefs.getString(StorageKeys.LAST_INSTANCE_UUID, "") ?: ""
+        lastInstanceName = prefs.getString(StorageKeys.LAST_INSTANCE_NAME, "") ?: ""
+        lastCascadeId = prefs.getString(StorageKeys.LAST_CASCADE_ID, "") ?: ""
+        lastCascadeTitle = prefs.getString(StorageKeys.LAST_CASCADE_TITLE, "") ?: ""
+        lastCascadeStepCount = prefs.getInt(StorageKeys.LAST_CASCADE_STEP_COUNT, 0)
+        lastWorkspaceUri = prefs.getString(StorageKeys.LAST_WORKSPACE_URI, "") ?: ""
         subscriptionURL = prefs.getString(StorageKeys.SUB_URL, "") ?: ""
-        appColorScheme = AppColorScheme.fromLabel(prefs.getString(StorageKeys.APP_COLOR_SCHEME, AppColorScheme.System.label))
+        appColorScheme = AppColorScheme.fromLabel(
+            prefs.getString(StorageKeys.APP_COLOR_SCHEME, AppColorScheme.System.label)
+        )
     }
 
     fun currentActiveDevice(): RememberedDevice? {
@@ -215,6 +238,64 @@ class AppState(context: Context) {
     fun updateSubscriptionURL(url: String) {
         subscriptionURL = url
         prefs.edit().putString(StorageKeys.SUB_URL, url).apply()
+    }
+
+    fun updateUseNativeWorkspace(value: Boolean) {
+        useNativeWorkspace = value
+        prefs.edit().putBoolean(StorageKeys.USE_NATIVE_WORKSPACE, value).apply()
+    }
+
+    fun updateLastInstanceUuid(uuid: String) {
+        lastInstanceUuid = uuid
+        prefs.edit().putString(StorageKeys.LAST_INSTANCE_UUID, uuid).apply()
+    }
+
+    fun updateLastInstance(uuid: String, name: String) {
+        val cleanName = name.trim()
+        if (uuid == lastInstanceUuid && (cleanName.isEmpty() || cleanName == lastInstanceName)) return
+        lastInstanceUuid = uuid
+        if (cleanName.isNotEmpty()) {
+            lastInstanceName = cleanName
+        }
+        prefs.edit().apply {
+            putString(StorageKeys.LAST_INSTANCE_UUID, uuid)
+            if (cleanName.isNotEmpty()) {
+                putString(StorageKeys.LAST_INSTANCE_NAME, cleanName)
+            }
+        }.apply()
+    }
+
+    fun updateLastConversation(cascadeId: String, title: String, stepCount: Int, workspaceUri: String) {
+        val cleanTitle = title.trim()
+        val cleanWs = workspaceUri.trim()
+        val nextTitle = if (cleanTitle.isNotEmpty() && cleanTitle != "加载会话中...") cleanTitle else lastCascadeTitle
+        val nextCount = if (stepCount > 0) stepCount else if (cascadeId != lastCascadeId) 0 else lastCascadeStepCount
+        val nextWs = cleanWs.ifEmpty { if (cascadeId != lastCascadeId) "" else lastWorkspaceUri }
+
+        if (cascadeId == lastCascadeId && nextTitle == lastCascadeTitle && nextCount == lastCascadeStepCount && nextWs == lastWorkspaceUri) {
+            return
+        }
+        lastCascadeId = cascadeId
+        lastCascadeTitle = nextTitle
+        lastCascadeStepCount = nextCount
+        lastWorkspaceUri = nextWs
+        prefs.edit()
+            .putString(StorageKeys.LAST_CASCADE_ID, cascadeId)
+            .putString(StorageKeys.LAST_CASCADE_TITLE, nextTitle)
+            .putInt(StorageKeys.LAST_CASCADE_STEP_COUNT, nextCount)
+            .putString(StorageKeys.LAST_WORKSPACE_URI, nextWs)
+            .apply()
+    }
+
+    fun updatePendingApproval(pending: Boolean, hint: String) {
+        hasPendingApproval = pending
+        pendingApprovalHint = hint
+    }
+
+    fun recordNativeInstance(uuid: String, name: String) {
+        if (uuid.isBlank()) return
+        val portalUrl = "${AppConstants.OFFICIAL_PORTAL_URL}/r/$uuid"
+        recordDetectedDevice(portalUrl, hostName = name)
     }
 
     fun isEffectiveDarkTheme(): Boolean = when (appColorScheme) {

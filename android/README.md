@@ -23,6 +23,11 @@
 4. **对讲机手感实时语音识别与三态视觉同步**
    - `VoiceInputController` 基于 Android `SpeechRecognizer` 实时流式识别语音并计算 7 柱动态波形能量，实现微信对讲机风格的“按住录音 · 松开直发 · 上滑染红取消”及触觉反馈；支持系统自动 / 浅色 / 深色三态外观切换并与网页智能反色同步。
 
+5. **原生远程工作台（一期 HTTP 中继 · 类 CodeBuddy 移动端体验）**
+   - 新增基于 Google Boq HTTP 中继（`webchannel`）与 `LanguageServerService` 二进制 Protobuf 协议的原生远程工作台，默认进入原生界面并保留顶栏「原生 / 网页」一键切换：
+     - 传输层直接使用 JDK `HttpURLConnection` 经本地 `libxraydaemon.so` 监听的 `127.0.0.1` HTTP 代理隧道通信，复用系统 `CookieManager` 同步登录态并自动注入 `SAPISIDHASH` / `SAPISID1PHASH` / `SAPISID3PHASH`、`X-Goog-AuthUser` 与 `X-Goog-Api-Key`；
+     - 完整集成零依赖原生 Markdown 渲染（标题、粗斜体、删除线、表格、引用、行内代码与可复制代码块）、Antigravity 吸顶任务进度横幅（`update_steps` / `update_focus` / `TaskBoundary` / 上下文占用百分比 / 后台任务）、乐观用户气泡与轮次自动回拉、过程时间轴折叠卡、`AskQuestion` 交互问答表单、二级联动模型与思考深度选择器、行级代码 `Diff` 查看以及悬浮对讲机输入岛。
+
 ---
 
 ## 环境要求
@@ -98,14 +103,17 @@ android/
 │       │   │   ├── core/                  # XrayDaemonClient / XrayCore / WebProxy
 │       │   │   ├── model/                 # ProxyConfig / RemoteModels / TunnelStatus
 │       │   │   ├── parser/                # ProxyURLParser（多协议 URI 与 Clash YAML 解析）
+│       │   │   ├── protocol/              # ProtoWire / AgentCodec / BoqCodec / MarkdownParser / TimelineGrouper / BoqHttpClient / Controller
 │       │   │   ├── speech/                # VoiceInputController（对讲级语音与波形遥测）
 │       │   │   ├── state/AppState.kt      # SharedPreferences 持久化、设备记忆与全局状态
-│       │   │   ├── ui/                    # MainWorkspaceScreen、设置抽屉、引导页与输入岛
+│       │   │   ├── ui/                    # MainWorkspaceScreen、原生工作台/Markdown/二级模型/抽屉/Diff、设置与输入岛
 │       │   │   ├── util/Haptics.kt        # 触觉反馈封装
 │       │   │   └── web/                   # BridgeScriptLoader / WebCoordinator
 │       │   └── res/                       # 字符串、主题与全密度自适应图标资源
 │       └── test/java/top/pengyg/antiproxy/
-│           └── ProxyURLParserTest.kt      # 11 条节点解析、YAML Emoji 解码与 Xray 配置单测
+│           ├── MarkdownAndTimelineTest.kt # Markdown AST 与过程时间轴聚合单测
+│           ├── ProxyURLParserTest.kt      # 12 条节点解析、YAML Emoji 解码与 Xray 配置单测
+│           └── RemoteProtocolTest.kt      # 13 条 Protobuf、二级模型、进度组件与问答交互单测
 ├── gradle/                                # Gradle 9.7.1 Wrapper 与 Daemon JVM 配置
 ├── scripts/
 │   ├── build-libxray.ps1                  # 双架构纯静态 Go 守护核心交叉编译脚本

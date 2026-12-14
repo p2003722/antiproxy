@@ -80,12 +80,28 @@ node.exe 'C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.js' --m
 
 ---
 
+## 原生远程工作台（一期 HTTP 中继）
+
+针对官方远程 Web 页面在移动端加载缓慢与交互适配限制，鸿蒙端率先提供基于 Google Boq HTTP 中继（`webchannel`）与 `LanguageServerService` Protobuf 协议的原生对话工作台，并保留一键回退官方网页版的能力：
+
+- **双模无缝切换**：顶栏提供 **「原生 / 网页」** 一键切换按钮（默认进入原生模式）。若尚未登录或遇到特殊权限交互需完整页面处理，可点击前往内置 ArkWeb 登录/操作；完成 Google 账号认证跳回 `antigravity.google` 后自动切换回原生工作台。
+- **纯净代理复用与鉴权**：通过 C++ NAPI 桥接鸿蒙 NDK `libohweb.so`（`OH_ArkWeb_GetNativeAPI(ARKWEB_NATIVE_COOKIE_MANAGER)`）同步含 `HttpOnly` 在内的完整 ArkWeb 会话 Cookie，配合纯 ArkTS 实现的 SHA-1 计算 `SAPISIDHASH` / `SAPISID1PHASH` / `SAPISID3PHASH` 第一方签名头与 `X-Goog-Api-Key` / `X-Goog-AuthUser`，使用 `@kit.NetworkKit` 的 `usingProxy` 配置经本地 `libXray` HTTP 入站隧道发起 `ListInstances`、`ProxyCommand` 与 `StreamProxyCommand` 长连接流式请求。
+- **全原生对话与操控体验**：支持主机实例切换、实时流式思考折叠卡与回复展示、命令执行与目录/文件权限审批卡片（`HandleCascadeUserInteraction`）、增量文件变更 Diff 查看（`GetTurnDiff`）、多轮历史分页加载、图片附件上传（`SaveMediaAsArtifact`）、以及原有「按住说话 + 上滑取消」对讲机语音输入岛。
+
+---
+
 ## 目录概览
 
 - `scripts/build-libxray.ps1`：`libXray` 跨平台交叉编译与 ELF 符号校验脚本
-- `entry/src/main/cpp/`：C++ NAPI 桥接模块（暴露同步 `invoke` 与异步工作线程 `invokeAsync`）
+- `entry/src/main/cpp/`：C++ NAPI 桥接模块（暴露同步 `invoke`、异步工作线程 `invokeAsync`，以及基于 `libohweb.so` 读取含 `HttpOnly` Cookie 的 `fetchWebCookie`）
 - `entry/src/main/resources/rawfile/bridge/`：`hide_scrollbars.js` 与平台无关化后的 `agy_bridge.js`
 - `entry/src/main/ets/core/`：`XrayCore.ets`（串口队列调度与 JSON 配置生成）、`WebProxy.ets`（ArkWeb 代理覆盖）
 - `entry/src/main/ets/parser/ProxyURLParser.ets`：全协议节点链接与 Clash YAML 解析器
+- `entry/src/main/ets/protocol/`：原生工作台协议与控制层
+  - `ProtoWire.ets` / `AgentModels.ets` / `AgentCodec.ets` / `AgentStateReducer.ets`：零 `@kit.*` 依赖的纯 ArkTS Protobuf 编解码、领域模型与状态归并器
+  - `BoqCodec.ets`：Connect 帧与 Boq 渐进二维 JSON 数组流式解析器
+  - `BoqHttpClient.ets`：`@kit.NetworkKit` 代理中继传输层
+  - `RemoteWorkspaceController.ets`：`@ObservedV2` 原生工作台全局状态与调度控制器
 - `entry/src/main/ets/speech/VoiceInputController.ets`：对讲机级实时录音、波形计算与流式识别控制器
-- `entry/src/main/ets/views/`：顶栏胶囊、双模悬浮输入岛、声波遥测浮卡、设置面板与首次指引页
+- `entry/src/main/ets/views/`：顶栏胶囊、双模悬浮输入岛、原生工作台视图（`NativeWorkspaceView.ets`、`ConversationDrawerSheet.ets`、`TurnDiffSheet.ets`）、声波遥测浮卡、设置面板与首次指引页
+- `entry/src/test/RemoteProtocol.test.ets`：覆盖 Protobuf 线协议、Connect 拆帧、Boq 流式 JSON 解析与状态归并的单元测试套件

@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,15 +48,19 @@ fun VoiceRecordingOverlay(
     val palette = LocalAgyPalette.current
     val cancelling = voiceController.isCancellingBySlideUp
     val liveText = voiceController.liveTranscript
+    val audioMode = voiceController.isAudioClipMode
+    val durationSec = voiceController.recordingDurationSec
 
     val borderColor by animateColorAsState(
         targetValue = if (cancelling) palette.statusRed.copy(alpha = 0.42f) else palette.border,
         label = "overlayBorder"
     )
 
+    val formattedTime = String.format("%d:%02d", durationSec / 60, durationSec % 60)
     val displayTranscript = when {
+        cancelling -> "松开后本条语音不会发送"
+        audioMode -> "正在录制语音 $formattedTime"
         liveText.isNotEmpty() -> liveText
-        cancelling -> "松开后本条内容不会发送"
         else -> "请直接说出指令..."
     }
 
@@ -82,7 +86,11 @@ fun VoiceRecordingOverlay(
                     .background(if (cancelling) palette.statusRed else palette.statusGreen)
             )
             Text(
-                text = if (cancelling) "撤回语音指令" else "实时语音转写",
+                text = when {
+                    cancelling -> "撤回语音消息"
+                    audioMode -> "原生语音录制"
+                    else -> "实时语音转写"
+                },
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.8.sp,
@@ -97,7 +105,7 @@ fun VoiceRecordingOverlay(
         ) {
             if (cancelling) {
                 Icon(
-                    imageVector = Icons.Rounded.Undo,
+                    imageVector = Icons.AutoMirrored.Rounded.Undo,
                     contentDescription = "撤回语音指令",
                     tint = palette.statusRed,
                     modifier = Modifier.size(28.dp)

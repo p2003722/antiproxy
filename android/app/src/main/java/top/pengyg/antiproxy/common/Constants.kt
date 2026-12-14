@@ -14,6 +14,13 @@ object StorageKeys {
     const val APP_COLOR_SCHEME = "agy.public.appColorScheme"
     const val HAS_COMPLETED_ONBOARDING = "agy.public.hasCompletedOnboarding"
     const val SUB_URL = "agy.public.subURL"
+    const val USE_NATIVE_WORKSPACE = "agy.public.useNativeWorkspace"
+    const val LAST_INSTANCE_UUID = "agy.public.lastInstanceUuid"
+    const val LAST_INSTANCE_NAME = "agy.public.lastInstanceName"
+    const val LAST_CASCADE_ID = "agy.public.lastCascadeId"
+    const val LAST_CASCADE_TITLE = "agy.public.lastCascadeTitle"
+    const val LAST_CASCADE_STEP_COUNT = "agy.public.lastCascadeStepCount"
+    const val LAST_WORKSPACE_URI = "agy.public.lastWorkspaceUri"
 }
 
 object AppConstants {
@@ -31,4 +38,5 @@ object AppConstants {
     const val MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024L
     const val DEFAULT_ANDROID_CHROME_UA =
         "Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
+    const val ANTIGRAVITY_REMOTE_UA = "AntigravityAndroidNative/1.0"
 }

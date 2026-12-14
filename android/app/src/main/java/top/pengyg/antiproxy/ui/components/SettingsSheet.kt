@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -399,9 +398,8 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (isTestingSpeed) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.5.dp,
+                                AgentLoadingIndicator(
+                                    size = 14.dp,
                                     color = palette.secondaryText
                                 )
                             } else {
@@ -512,9 +510,8 @@ fun SettingsSheet(
                             contentAlignment = Alignment.Center
                         ) {
                             if (isFetchingSubscription) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.8.dp,
+                                AgentLoadingIndicator(
+                                    size = 15.dp,
                                     color = palette.primaryText
                                 )
                             } else {

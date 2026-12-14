@@ -34,6 +34,7 @@ import top.pengyg.antiproxy.model.ProxyConfig
 import top.pengyg.antiproxy.model.ProxyProtocolType
 import top.pengyg.antiproxy.model.RemoteAttachment
 import top.pengyg.antiproxy.model.TunnelStatus
+import top.pengyg.antiproxy.protocol.BoqHttpClient
 import top.pengyg.antiproxy.state.AppState
 import top.pengyg.antiproxy.util.Haptics
 
@@ -55,11 +56,18 @@ class WebCoordinator(
 
     private var webView: WebView? = null
     private var currentLocalPort: Int? = null
+    @Volatile
+    private var webProxyBoundPort: Int? = null
     private var pendingURLString: String? = null
     private var lastInjectHitConfirmed = false
     private val framesWithComposer = mutableSetOf<String>()
     private var currentPageURL: String = ""
-    private var probedVersionOnce = false
+    private var waitingForAuthCompletion = false
+    private var hasEnteredAuthPageSinceLogin = false
+    private var latencyProbeJob: kotlinx.coroutines.Job? = null
+
+    var onProxyReadyCallback: (() -> Unit)? = null
+    var onAuthPageCompletedCallback: (() -> Unit)? = null
 
     private inner class AgyNativeJsInterface {
         @JavascriptInterface
@@ -127,6 +135,17 @@ class WebCoordinator(
                 appState.pageProgress = 1f
                 injectBridgeScriptsNow()
                 CookieManager.getInstance().flush()
+                val host = Uri.parse(u).host?.lowercase().orEmpty()
+                if (waitingForAuthCompletion &&
+                    hasEnteredAuthPageSinceLogin &&
+                    !appState.isOnAuthPage &&
+                    host.contains("antigravity.google") &&
+                    BoqHttpClient.containsGoogleSessionCookie(BoqHttpClient.fetchAndroidWebCookie())
+                ) {
+                    waitingForAuthCompletion = false
+                    hasEnteredAuthPageSinceLogin = false
+                    onAuthPageCompletedCallback?.invoke()
+                }
             }
 
             override fun onReceivedError(
@@ -170,18 +189,12 @@ class WebCoordinator(
             }
         }
 
-        if (!probedVersionOnce) {
-            probedVersionOnce = true
-            scope.launch {
-                val resp = xrayCore.probeVersion()
-                Log.i(TAG, "Xray 核心自检: $resp")
-            }
-        }
-
         val pending = pendingURLString
         if (pending != null) {
             pendingURLString = null
             loadURL(pending)
+        } else if (currentLocalPort != null || appState.proxyConfig.protocolType == ProxyProtocolType.Direct) {
+            loadURL(appState.activeURLString)
         } else {
             val cfg = appState.proxyConfig
             val target = appState.activeURLString
@@ -189,6 +202,32 @@ class WebCoordinator(
                 applyProxyAndLoad(cfg, target)
             }
         }
+    }
+
+    fun detachWebView(wv: WebView) {
+        if (webView === wv) {
+            webView = null
+        }
+        try {
+            wv.stopLoading()
+            wv.destroy()
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun ensureTunnelReady() {
+        applyProxyAndLoad(appState.proxyConfig, appState.activeURLString)
+    }
+
+    fun beginAuthLoginFlow() {
+        waitingForAuthCompletion = true
+        hasEnteredAuthPageSinceLogin = false
+        loadURL(AppConstants.OFFICIAL_PORTAL_URL)
+    }
+
+    fun cancelAuthLoginFlow() {
+        waitingForAuthCompletion = false
+        hasEnteredAuthPageSinceLogin = false
     }
 
     private fun installDocumentStartBridge(wv: WebView) {
@@ -225,20 +264,43 @@ class WebCoordinator(
         }
     }
 
+    private suspend fun ensureWebProxyBoundLocked(port: Int?) {
+        if (port == null) {
+            if (webProxyBoundPort != null) {
+                WebProxy.clearProxy()
+                webProxyBoundPort = null
+            }
+            return
+        }
+        if (webProxyBoundPort != port) {
+            WebProxy.applyLocalProxy(port)
+            webProxyBoundPort = port
+        }
+    }
+
     /**
-     * 将选定节点配置应用到本地守护隧道并绑定至 WebView ProxyController
+     * 将选定节点配置应用到本地守护隧道，并按需绑定 WebView ProxyController（纯原生冷启动不阻塞拉起 Chromium WebView）
      */
     suspend fun applyProxyAndLoad(config: ProxyConfig, urlString: String? = null) {
         val targetURLString = urlString ?: appState.activeURLString
+        val shouldLoadWeb = !appState.useNativeWorkspace || waitingForAuthCompletion || webView != null
         appState.pageLoadError = null
-        appState.isPageLoading = true
+        appState.isPageLoading = shouldLoadWeb
+        latencyProbeJob?.cancel()
 
         if (config.protocolType == ProxyProtocolType.Direct) {
             xrayCore.stop()
-            WebProxy.clearProxy()
             currentLocalPort = null
+            if (shouldLoadWeb) {
+                ensureWebProxyBoundLocked(null)
+            } else {
+                webProxyBoundPort = null
+            }
             appState.tunnelStatus = TunnelStatus.idle()
-            loadURL(targetURLString)
+            if (shouldLoadWeb) {
+                loadURL(targetURLString)
+            }
+            onProxyReadyCallback?.invoke()
             return
         }
 
@@ -251,40 +313,55 @@ class WebCoordinator(
         appState.tunnelStatus = TunnelStatus.connecting()
 
         try {
+            val tStart = System.currentTimeMillis()
             val localPort = xrayCore.start(config)
             currentLocalPort = localPort
-            WebProxy.applyLocalProxy(localPort)
+            Log.i(TAG, "Xray 隧道就绪: port=$localPort, cost=${System.currentTimeMillis() - tStart}ms")
 
-            // 代理就绪后立即加载工作台，避免测速阻塞首屏渲染
-            loadURL(targetURLString)
+            if (shouldLoadWeb) {
+                ensureWebProxyBoundLocked(localPort)
+                loadURL(targetURLString)
+            }
+            // 原生模式立刻放行并发建连，绝不被 Chromium ProxyController 初始化或测速阻塞
+            onProxyReadyCallback?.invoke()
 
-            val pingMs = XrayCore.probeActiveProxy(localPort)
-            if (pingMs != null) {
-                appState.updateSingleNodeLatency(config, pingMs)
-                appState.tunnelStatus = TunnelStatus.connected(pingMs)
-            } else if (appState.cachedNodes.size > 1) {
-                val pool = appState.cachedNodes
-                val map = xrayCore.pingNodesBatch(pool, 5)
-                appState.updateNodeLatencies(map)
-                appState.hasCompletedLatencyTest = true
-                val ranked = XrayCore.rankNodesByLatency(pool, map)
-                appState.updateCachedNodes(ranked)
-
-                val best = ranked.firstOrNull()
-                val bestMs = best?.let { map[it.nodeKey()] }
-                if (best != null && bestMs != null && best.nodeKey() != config.nodeKey()) {
-                    appState.updateProxyConfig(best)
-                    val newPort = xrayCore.start(best)
-                    currentLocalPort = newPort
-                    WebProxy.applyLocalProxy(newPort)
-                    appState.tunnelStatus = TunnelStatus.connected(bestMs)
-                    appState.showToast("已自动切换至更快节点：${best.name} (${bestMs}ms)")
-                    reloadPage()
-                    return
+            latencyProbeJob = scope.launch {
+                if (!shouldLoadWeb) {
+                    delay(900L)
                 }
-                appState.tunnelStatus = TunnelStatus.failed("节点超时不可达")
-            } else {
-                appState.tunnelStatus = TunnelStatus.failed("节点超时不可达")
+                val pingMs = XrayCore.probeActiveProxy(localPort)
+                if (pingMs != null) {
+                    appState.updateSingleNodeLatency(config, pingMs)
+                    appState.tunnelStatus = TunnelStatus.connected(pingMs)
+                } else if (appState.cachedNodes.size > 1) {
+                    val pool = appState.cachedNodes
+                    val map = xrayCore.pingNodesBatch(pool, 5)
+                    appState.updateNodeLatencies(map)
+                    appState.hasCompletedLatencyTest = true
+                    val ranked = XrayCore.rankNodesByLatency(pool, map)
+                    appState.updateCachedNodes(ranked)
+
+                    val best = ranked.firstOrNull()
+                    val bestMs = best?.let { map[it.nodeKey()] }
+                    if (best != null && bestMs != null && best.nodeKey() != config.nodeKey()) {
+                        appState.updateProxyConfig(best)
+                        val newPort = xrayCore.start(best)
+                        currentLocalPort = newPort
+                        if (!appState.useNativeWorkspace || waitingForAuthCompletion || webView != null) {
+                            ensureWebProxyBoundLocked(newPort)
+                        }
+                        appState.tunnelStatus = TunnelStatus.connected(bestMs)
+                        appState.showToast("已自动切换至更快节点：${best.name} (${bestMs}ms)")
+                        if (!appState.useNativeWorkspace || waitingForAuthCompletion || webView != null) {
+                            reloadPage()
+                        }
+                        onProxyReadyCallback?.invoke()
+                        return@launch
+                    }
+                    appState.tunnelStatus = TunnelStatus.failed("节点超时不可达")
+                } else {
+                    appState.tunnelStatus = TunnelStatus.failed("节点超时不可达")
+                }
             }
         } catch (t: Throwable) {
             val errMsg = t.message ?: t.javaClass.simpleName
@@ -308,6 +385,28 @@ class WebCoordinator(
         val wv = webView
         if (wv == null) {
             pendingURLString = trimmed
+            return
+        }
+        val port = currentLocalPort
+        val directMode = appState.proxyConfig.protocolType == ProxyProtocolType.Direct
+        if (!directMode && port != null && webProxyBoundPort != port) {
+            scope.launch {
+                try {
+                    ensureWebProxyBoundLocked(port)
+                } catch (_: Throwable) {
+                }
+                wv.loadUrl(trimmed)
+            }
+            return
+        }
+        if (directMode && webProxyBoundPort != null) {
+            scope.launch {
+                try {
+                    ensureWebProxyBoundLocked(null)
+                } catch (_: Throwable) {
+                }
+                wv.loadUrl(trimmed)
+            }
             return
         }
         wv.loadUrl(trimmed)
@@ -438,6 +537,7 @@ class WebCoordinator(
         val isAuth = host.contains("accounts.google.") || host.contains("accounts.youtube.")
         appState.isOnAuthPage = isAuth
         if (isAuth) {
+            hasEnteredAuthPageSinceLogin = true
             appState.hasDetectedRemoteInput = false
         } else if (AppState.extractDeviceSlug(rawUrl) != null) {
             appState.updateActiveURLString(rawUrl)

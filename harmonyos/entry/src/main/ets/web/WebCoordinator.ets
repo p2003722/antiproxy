@@ -70,11 +70,18 @@ export class WebCoordinator {
   private lastInjectHitConfirmed: boolean = false;
   private framesWithComposer: Set<string> = new Set<string>();
   private currentPageURL: string = '';
+  private hasEnteredAuthPageSinceLogin: boolean = false;
+  onProxyReadyCallback: (() => void) | null = null;
+  onAuthPageCompletedCallback: (() => void) | null = null;
 
   constructor() {
     this.nativeBridge = new AgyNativeBridge((rawJson: string) => {
       this.handleBridgeMessage(rawJson);
     });
+  }
+
+  getActiveLocalPort(): number | null {
+    return this.currentLocalPort;
   }
 
   /**
@@ -102,7 +109,7 @@ export class WebCoordinator {
       const pending = this.pendingURLString;
       this.pendingURLString = null;
       this.loadURL(pending);
-    } else {
+    } else if (!appState.useNativeWorkspace || this.currentPageURL.length > 0) {
       const cfg = appState.proxyConfig;
       const target = appState.activeURLString;
       this.applyProxyAndLoad(cfg, target).catch(() => {});
@@ -114,19 +121,41 @@ export class WebCoordinator {
   }
 
   /**
-   * 应用代理配置到 ArkWeb ProxyController（仅作用于当前 App Web 组件，不触发系统全局 VPN）
+   * 仅确保本地 Xray 代理隧道就绪（供原生工作台冷启动直连使用，不强依赖 ArkWeb 挂载）
+   */
+  async ensureTunnelReady(config?: ProxyConfig): Promise<number | null> {
+    const targetCfg = config !== undefined ? config : appState.proxyConfig;
+    await this.applyProxyInternal(targetCfg, false);
+    return this.currentLocalPort;
+  }
+
+  /**
+   * 应用代理配置到 ArkWeb ProxyController（仅作用于当前 App，不触发系统全局 VPN）
    */
   async applyProxyAndLoad(config: ProxyConfig, urlString?: string): Promise<void> {
     const targetURLString = urlString !== undefined ? urlString : appState.activeURLString;
+    if (urlString !== undefined) {
+      appState.setActiveURLString(targetURLString);
+    }
+    await this.applyProxyInternal(config, !appState.useNativeWorkspace || this.attached);
+  }
+
+  private async applyProxyInternal(config: ProxyConfig, shouldLoadWeb: boolean): Promise<void> {
+    const targetURLString = appState.activeURLString;
     appState.pageLoadError = null;
-    appState.isPageLoading = true;
+    appState.isPageLoading = shouldLoadWeb;
 
     if (config.protocolType === ProxyProtocolType.Direct) {
       await this.xray.stop();
       await WebProxy.clearProxy();
       this.currentLocalPort = null;
       appState.tunnelStatus = TunnelStatus.idle();
-      this.loadURL(targetURLString);
+      if (this.onProxyReadyCallback !== null) {
+        this.onProxyReadyCallback();
+      }
+      if (shouldLoadWeb) {
+        this.loadURL(targetURLString);
+      }
       return;
     }
 
@@ -143,8 +172,12 @@ export class WebCoordinator {
       this.currentLocalPort = localPort;
       await WebProxy.applyLocalProxy(localPort);
 
-      // 代理就绪后立即发起页面加载，不因测速阻塞首屏打开速度
-      this.loadURL(targetURLString);
+      if (this.onProxyReadyCallback !== null) {
+        this.onProxyReadyCallback();
+      }
+      if (shouldLoadWeb) {
+        this.loadURL(targetURLString);
+      }
 
       // 直接通过本地 HTTP 代理端口测量端到端延迟
       const pingMs = await XrayCore.probeActiveProxy(localPort);
@@ -171,7 +204,12 @@ export class WebCoordinator {
             await WebProxy.applyLocalProxy(newPort);
             appState.tunnelStatus = TunnelStatus.connected(bestMs);
             appState.showToast(`已自动切换至更快节点：${best.name} (${bestMs}ms)`);
-            this.reloadPage();
+            if (this.onProxyReadyCallback !== null) {
+              this.onProxyReadyCallback();
+            }
+            if (shouldLoadWeb) {
+              this.reloadPage();
+            }
             return;
           }
         }
@@ -185,6 +223,11 @@ export class WebCoordinator {
       appState.tunnelStatus = TunnelStatus.failed(errMsg);
       appState.pageLoadError = `代理隧道启动失败：${errMsg}`;
     }
+  }
+
+  beginAuthLoginFlow(): void {
+    this.hasEnteredAuthPageSinceLogin = false;
+    this.loadURL(AppConstants.OFFICIAL_PORTAL_URL);
   }
 
   loadURL(rawString: string): void {
@@ -329,6 +372,15 @@ export class WebCoordinator {
     } catch (_) {
       // 忽略
     }
+
+    if (this.hasEnteredAuthPageSinceLogin && !appState.isOnAuthPage && this.onAuthPageCompletedCallback !== null) {
+      const hostMatch = /^https?:\/\/([^/?#]+)/i.exec(url);
+      const host = hostMatch && hostMatch.length >= 2 ? hostMatch[1].toLowerCase() : '';
+      if (host.includes('antigravity.google')) {
+        this.hasEnteredAuthPageSinceLogin = false;
+        this.onAuthPageCompletedCallback();
+      }
+    }
   }
 
   onProgressChange(newProgress: number): void {
@@ -356,6 +408,9 @@ export class WebCoordinator {
     const hostMatch = /^https?:\/\/([^/?#]+)/i.exec(urlString);
     const host = hostMatch && hostMatch.length >= 2 ? hostMatch[1].toLowerCase() : '';
     const isAuth = host.includes('accounts.google.') || host.includes('accounts.youtube.');
+    if (isAuth) {
+      this.hasEnteredAuthPageSinceLogin = true;
+    }
     appState.isOnAuthPage = isAuth;
 
     if (!isAuth && AppState.extractDeviceSlug(urlString) !== null) {

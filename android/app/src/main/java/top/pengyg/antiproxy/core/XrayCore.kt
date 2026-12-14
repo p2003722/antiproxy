@@ -13,8 +13,10 @@ import top.pengyg.antiproxy.model.ProxyProtocolType
 import top.pengyg.antiproxy.model.requiresLocalTunnel
 import top.pengyg.antiproxy.parser.ProxyURLParser
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
+import java.net.ServerSocket
 import java.net.URL
 
 /**
@@ -29,7 +31,9 @@ class XrayCore(private val daemon: XrayDaemonClient) {
      * 启动或重启内置 Xray 核心，在 127.0.0.1 分配空闲 HTTP 入站端口并返回端口号
      */
     suspend fun start(config: ProxyConfig): Int = serialMutex.withLock {
-        stopInternal()
+        if (activeLocalPort != null) {
+            stopInternal()
+        }
         val port = allocateFreeLocalPort()
         val xrayJson = buildXrayConfigJSON(config, port)
         runXrayCore(xrayJson)
@@ -69,6 +73,15 @@ class XrayCore(private val daemon: XrayDaemonClient) {
     }
 
     private suspend fun allocateFreeLocalPort(): Int {
+        try {
+            val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { socket ->
+                socket.reuseAddress = true
+                socket.localPort
+            }
+            if (port in 1..65535) return port
+        } catch (_: Throwable) {
+            // 回退至守护进程分配端口
+        }
         val payload = JSONObject().apply { put("count", 1) }
         val rawResp = invokeChecked("getFreePorts", payload)
         val parsed = JSONObject(rawResp)

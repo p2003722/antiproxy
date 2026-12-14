@@ -88,15 +88,14 @@ jobs:
       - name: 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 安装 Android SDK 37 与 Build Tools 36.0.0
+      - name: 配置 Android SDK 与最新 Cmdline Tools
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 Android SDK 37.0 与 Build Tools 36.0.0
         shell: bash
         run: |
-          SDK_MANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDK_MANAGER" ]; then
-            SDK_MANAGER="$(find "$ANDROID_HOME" -name sdkmanager -type f 2>/dev/null | head -n 1)"
-          fi
-          yes | "$SDK_MANAGER" --licenses > /dev/null || true
-          "$SDK_MANAGER" "platforms;android-37" "build-tools;36.0.0"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: 缓存纯 Go 原生守护核心 libxraydaemon.so
         id: cache-xray

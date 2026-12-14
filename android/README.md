@@ -110,7 +110,8 @@ Debug 产物位于 `app\build\outputs\apk\debug\app-debug.apk`；Release 构建�
 仓库内置工作流 [.github/workflows/android-build.yml](../.github/workflows/android-build.yml)，支持：
 - **推送 `main`（改动 `android/`）**、**推送 `v*` 标签** 或 **网页手动触发（`workflow_dispatch`）**；
 - 在 Ubuntu 云端自动交叉编译 `libxraydaemon.so`、下载 `sherpa-onnx` AAR（带 Actions Cache）、运行全部 58 项单元测试、精准注入当前语义化版本号与 7 位 Commit Hash 到应用内 `BuildConfig.VERSION_DISPLAY` / `versionName`，并打包输出 `arm64-v8a` 瘦身包、`universal` 通用包及 `SHA256SUMS.txt`；
-- 推送 `v*` 标签或手动勾选 `publish_release` 时自动创建并挂载至 **GitHub Release**。如需在 CI 使用正式签名证书，可在仓库 Secrets 中配置：`ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`（未配置时默认使用内置签名构建，确保流水线开箱即用）。
+- **推送 `main`（改动 `android/` 或工作流）**：自动测试打包后**滚动更新 `latest` 预发布 Release**（自动清理旧 APK 资产，始终保留最新一版构建包）；
+- **推送 `v*` 标签或手动勾选 `publish_release`**：另行创建永久留存的**正式版 GitHub Release**。如需在 CI 使用正式签名证书，可在仓库 Secrets 中配置：`ANDROID_KEYSTORE_BASE64`、`ANDROID_STORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`（未配置时默认使用内置签名构建，确保流水线开箱即用）。
 
 ---
 

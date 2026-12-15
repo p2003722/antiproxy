@@ -7,6 +7,8 @@ enum BridgeScripts {
     /// 穿透所有 Frame 与 Shadow Root 隐藏滚动条
     static let hideScrollbarsJS: String = #"""
     (function() {
+      if (window.__agyScrollbarInstalled) return;
+      window.__agyScrollbarInstalled = true;
       const SCROLLBAR_CSS = `
         ::-webkit-scrollbar {
           width: 0px !important;
@@ -323,6 +325,13 @@ enum BridgeScripts {
         const data = event.data;
         if (!data || typeof data !== 'object' || !data.__agyCmd) return;
 
+        if (data.__agyCmd === 'attachFiles') {
+          if (!tryAttachFilesInCurrentFrame(data.items)) {
+            broadcastToChildFrames(data);
+          }
+          return;
+        }
+
         if (data.__agyCmd === 'setNativeMode') {
           window.__agyNativeInputEnabled = Boolean(data.enabled);
           syncComposerVisibilityLocal();
@@ -476,6 +485,71 @@ enum BridgeScripts {
         }
         return false;
       }
+
+      function tryAttachFilesInCurrentFrame(items) {
+        if (!Array.isArray(items) || items.length === 0) return false;
+        const inputEl = typeof findComposerInputInCurrentFrame === 'function'
+          ? findComposerInputInCurrentFrame()
+          : (typeof findComposerTarget === 'function' ? findComposerTarget() : document.activeElement);
+        if (!inputEl) return false;
+        try {
+          const dt = new DataTransfer();
+          for (const item of items) {
+            if (!item || !item.base64) continue;
+            const binStr = atob(item.base64);
+            const bytes = new Uint8Array(binStr.length);
+            for (let i = 0; i < binStr.length; i++) {
+              bytes[i] = binStr.charCodeAt(i);
+            }
+            const fileName = item.name || 'image.jpg';
+            const mimeType = item.mime || 'image/jpeg';
+            const fileObj = new File([bytes], fileName, { type: mimeType });
+            dt.items.add(fileObj);
+          }
+          if (dt.files.length === 0) return false;
+
+          let fileInput = null;
+          const allNodes = collectAllElementsDeep(document);
+          for (const node of allNodes) {
+            if ((node.tagName || '').toUpperCase() === 'INPUT' && node.type === 'file') {
+              fileInput = node;
+              break;
+            }
+          }
+
+          if (fileInput) {
+            fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            fileInput.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          } else {
+            inputEl.focus();
+            const pasteEvt = new ClipboardEvent('paste', {
+              clipboardData: dt,
+              bubbles: true,
+              cancelable: true,
+              composed: true
+            });
+            inputEl.dispatchEvent(pasteEvt);
+          }
+
+          window.webkit?.messageHandlers?.agyBridge?.postMessage({
+            type: 'injectResult',
+            ok: true
+          });
+          if (typeof scanAttachmentsInCurrentFrame === 'function') {
+            setTimeout(scanAttachmentsInCurrentFrame, 150);
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
+      window.__agyAttachFiles = function(items) {
+        if (tryAttachFilesInCurrentFrame(items)) return true;
+        broadcastToChildFrames({ __agyCmd: 'attachFiles', items: items });
+        return true;
+      };
 
       window.__agyTriggerAttachment = function() {
         if (tryTriggerAttachmentInCurrentFrame()) {
@@ -793,6 +867,14 @@ enum BridgeScripts {
             type: 'composerPresence',
             frameId: window.__agyFrameId,
             present: hasComposer
+          });
+        }
+
+        if (window === window.top && location.href !== window.__agyLastReportedHref) {
+          window.__agyLastReportedHref = location.href;
+          window.webkit?.messageHandlers?.agyBridge?.postMessage({
+            type: 'urlChange',
+            url: location.href
           });
         }
 

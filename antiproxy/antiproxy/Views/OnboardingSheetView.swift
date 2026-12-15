@@ -12,7 +12,7 @@ struct OnboardingSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedConfig: ProxyConfig
-    @State private var subscriptionURL: String = UserDefaults.standard.string(forKey: "agy.public.subURL") ?? ""
+    @State private var subscriptionURL: String
     @State private var fetchedNodes: [ProxyConfig] = []
     @State private var isFetching: Bool = false
     @State private var feedbackText: String?
@@ -21,6 +21,7 @@ struct OnboardingSheetView: View {
         self.appState = appState
         self.coordinator = coordinator
         _selectedConfig = State(initialValue: appState.proxyConfig)
+        _subscriptionURL = State(initialValue: appState.subscriptionURL)
     }
 
     var body: some View {
@@ -72,8 +73,7 @@ struct OnboardingSheetView: View {
                                     Task { await fetchNodes() }
                                 } label: {
                                     if isFetching {
-                                        ProgressView()
-                                            .controlSize(.small)
+                                        AgentLoadingIndicator(size: 14, color: AgyTheme.primaryText)
                                             .frame(width: 58, height: 32)
                                     } else {
                                         Text("拉取")
@@ -159,15 +159,15 @@ struct OnboardingSheetView: View {
                     // 步骤 02
                     stepBlock(
                         number: "02",
-                        title: "登录账号并自动记忆远程设备",
-                        subtitle: "首次使用 Google 密码或手机提示确认登录一次即可持久保持。点进任意在线电脑后将自动记忆该主机，顶栏可一键切换。"
+                        title: "登录账号并连接原生极速工作台",
+                        subtitle: "首次完成 Google 登录即可长期保持会话。原生工作台直连电脑端 Antigravity 协议流，实时同步任务进度、文件与远端设置，也可随时在顶栏或「我的」中切回网页工作台。"
                     ) { EmptyView() }
 
                     // 步骤 03
                     stepBlock(
                         number: "03",
-                        title: "按住说话 · 松手直发 · 上滑取消",
-                        subtitle: "底部悬浮输入岛支持对讲级实时语音识别，松手立即发送，上滑撤回；点顶栏波形按钮可随时切回网页原装输入框。"
+                        title: "三模式语音输入与长按填词",
+                        subtitle: "支持端侧离线识别、系统实时识别与高保真 WAV 语音直发三种引擎，按住说话松手发送、上滑取消；在键盘模式下长按输入框同样可直接语音转写填词。"
                     ) { EmptyView() }
                 }
                 .padding(.horizontal, 18)
@@ -286,13 +286,13 @@ struct OnboardingSheetView: View {
             feedbackText = "订阅地址格式有误"
             return
         }
-        UserDefaults.standard.set(trimmed, forKey: "agy.public.subURL")
+        appState.subscriptionURL = trimmed
         isFetching = true
         defer { isFetching = false }
 
         do {
             var req = URLRequest(url: url, timeoutInterval: 12)
-            req.setValue("ClashMetaForAndroid/2.10.1", forHTTPHeaderField: "User-Agent")
+            req.setValue(AppConstants.subscriptionUserAgent, forHTTPHeaderField: "User-Agent")
             let (data, _) = try await URLSession.shared.data(for: req)
             guard let text = String(data: data, encoding: .utf8) else {
                 feedbackText = "订阅内容无法解析"
@@ -325,6 +325,10 @@ struct OnboardingSheetView: View {
     }
 
     private func completeOnboarding() {
+        let subTrimmed = subscriptionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if subTrimmed != appState.subscriptionURL {
+            appState.subscriptionURL = subTrimmed
+        }
         appState.proxyConfig = selectedConfig
         appState.hasCompletedOnboarding = true
         appState.showOnboardingSheet = false

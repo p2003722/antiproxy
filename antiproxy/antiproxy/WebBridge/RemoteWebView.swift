@@ -6,10 +6,20 @@ import WebKit
 struct RemoteWebView: UIViewRepresentable {
     let appState: AppState
     let coordinator: WebCoordinator
+    var customInitialURL: String? = nil
     @Environment(\.colorScheme) private var systemColorScheme
 
+    final class DismantleCoordinator {
+        weak var webCoordinator: WebCoordinator?
+        init(webCoordinator: WebCoordinator) { self.webCoordinator = webCoordinator }
+    }
+
+    func makeCoordinator() -> DismantleCoordinator {
+        DismantleCoordinator(webCoordinator: coordinator)
+    }
+
     func makeUIView(context: Context) -> WKWebView {
-        let webView = makeConfiguredWebView(appState: appState, coordinator: coordinator)
+        let webView = makeConfiguredWebView(appState: appState, coordinator: coordinator, initialURLOverride: customInitialURL)
         applyColorScheme(to: webView)
         return webView
     }
@@ -18,6 +28,10 @@ struct RemoteWebView: UIViewRepresentable {
         applyColorScheme(to: uiView)
         coordinator.syncNativeInputBarMode(appState.useNativeInputBar)
         coordinator.syncWebColorScheme(appState.appColorScheme, systemColorScheme: systemColorScheme)
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: DismantleCoordinator) {
+        coordinator.webCoordinator?.detachWebView(uiView)
     }
 
     private func applyColorScheme(to webView: WKWebView) {
@@ -35,10 +49,20 @@ struct RemoteWebView: UIViewRepresentable {
 struct RemoteWebView: NSViewRepresentable {
     let appState: AppState
     let coordinator: WebCoordinator
+    var customInitialURL: String? = nil
     @Environment(\.colorScheme) private var systemColorScheme
 
+    final class DismantleCoordinator {
+        weak var webCoordinator: WebCoordinator?
+        init(webCoordinator: WebCoordinator) { self.webCoordinator = webCoordinator }
+    }
+
+    func makeCoordinator() -> DismantleCoordinator {
+        DismantleCoordinator(webCoordinator: coordinator)
+    }
+
     func makeNSView(context: Context) -> WKWebView {
-        let webView = makeConfiguredWebView(appState: appState, coordinator: coordinator)
+        let webView = makeConfiguredWebView(appState: appState, coordinator: coordinator, initialURLOverride: customInitialURL)
         applyColorScheme(to: webView)
         return webView
     }
@@ -47,6 +71,10 @@ struct RemoteWebView: NSViewRepresentable {
         applyColorScheme(to: nsView)
         coordinator.syncNativeInputBarMode(appState.useNativeInputBar)
         coordinator.syncWebColorScheme(appState.appColorScheme, systemColorScheme: systemColorScheme)
+    }
+
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: DismantleCoordinator) {
+        coordinator.webCoordinator?.detachWebView(nsView)
     }
 
     private func applyColorScheme(to webView: WKWebView) {
@@ -63,7 +91,11 @@ struct RemoteWebView: NSViewRepresentable {
 #endif
 
 @MainActor
-private func makeConfiguredWebView(appState: AppState, coordinator: WebCoordinator) -> WKWebView {
+private func makeConfiguredWebView(
+    appState: AppState,
+    coordinator: WebCoordinator,
+    initialURLOverride: String? = nil
+) -> WKWebView {
     let contentController = WKUserContentController()
     let cleanScrollbarScript = WKUserScript(
         source: BridgeScripts.hideScrollbarsJS,
@@ -100,7 +132,7 @@ private func makeConfiguredWebView(appState: AppState, coordinator: WebCoordinat
     webView.backgroundColor = .systemBackground
     #endif
 
-    coordinator.attach(webView: webView, appState: appState)
+    coordinator.attach(webView: webView, appState: appState, initialURLOverride: initialURLOverride)
     return webView
 }
 

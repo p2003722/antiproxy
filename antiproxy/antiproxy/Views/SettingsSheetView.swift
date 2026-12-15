@@ -13,7 +13,7 @@ struct SettingsSheetView: View {
 
     @State private var editingConfig: ProxyConfig
     @State private var editingURL: String
-    @State private var subscriptionURL: String = UserDefaults.standard.string(forKey: "agy.public.subURL") ?? ""
+    @State private var subscriptionURL: String
     @State private var fetchedNodes: [ProxyConfig]
     @State private var isFetchingSubscription: Bool = false
     @State private var isTestingSpeed: Bool = false
@@ -24,6 +24,7 @@ struct SettingsSheetView: View {
         self.coordinator = coordinator
         _editingConfig = State(initialValue: appState.proxyConfig)
         _editingURL = State(initialValue: appState.activeURLString)
+        _subscriptionURL = State(initialValue: appState.subscriptionURL)
         _fetchedNodes = State(initialValue: appState.cachedNodes)
     }
 
@@ -115,8 +116,7 @@ struct SettingsSheetView: View {
                                 } label: {
                                     HStack(spacing: 4) {
                                         if isTestingSpeed {
-                                            ProgressView()
-                                                .controlSize(.mini)
+                                            AgentLoadingIndicator(size: 12, color: AgyTheme.secondaryText)
                                         } else {
                                             Image(systemName: "bolt.horizontal.circle")
                                                 .font(.system(size: 11))
@@ -175,8 +175,7 @@ struct SettingsSheetView: View {
                                     Task { await fetchSubscriptionNodes() }
                                 } label: {
                                     if isFetchingSubscription {
-                                        ProgressView()
-                                            .controlSize(.small)
+                                        AgentLoadingIndicator(size: 14, color: AgyTheme.primaryText)
                                             .frame(width: 64, height: 28)
                                     } else {
                                         Text("拉取节点")
@@ -730,12 +729,12 @@ struct SettingsSheetView: View {
             statusBanner = "订阅链接格式无效"
             return
         }
-        UserDefaults.standard.set(trimmed, forKey: "agy.public.subURL")
+        appState.subscriptionURL = trimmed
         isFetchingSubscription = true
 
         do {
             var req = URLRequest(url: url, timeoutInterval: 12)
-            req.setValue("ClashMetaForAndroid/2.10.1", forHTTPHeaderField: "User-Agent")
+            req.setValue(AppConstants.subscriptionUserAgent, forHTTPHeaderField: "User-Agent")
             let (data, _) = try await URLSession.shared.data(for: req)
             isFetchingSubscription = false
 
@@ -783,6 +782,10 @@ struct SettingsSheetView: View {
     private func applyChangesAndClose() {
         appState.proxyConfig = editingConfig
         appState.activeURLString = editingURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let subTrimmed = subscriptionURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if subTrimmed != appState.subscriptionURL {
+            appState.subscriptionURL = subTrimmed
+        }
         dismiss()
         Task {
             await coordinator.applyProxyAndLoad(config: editingConfig, urlString: appState.activeURLString)

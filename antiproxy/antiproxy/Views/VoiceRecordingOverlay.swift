@@ -1,86 +1,112 @@
 import SwiftUI
 
-/// 按住说话时的精密声波遥测浮卡（对称包络频谱柱 + 1px 细光圈磨砂质感）
+/// 三模式语音录制 / 实时转写 / 上滑取消全屏浮层卡片
 struct VoiceRecordingOverlay: View {
     let voiceController: VoiceInputController
 
-    /// 对称包络权重，让声波呈现中间高两侧收敛的自然韵律
-    private let envelopeWeights: [CGFloat] = [0.45, 0.72, 0.92, 1.0, 0.92, 0.72, 0.45]
+    private let envelopeWeights: [CGFloat] = [0.46, 0.72, 0.94, 1.0, 0.94, 0.72, 0.46]
+
+    private var modeBadgeText: String {
+        if voiceController.isDraftFillOnly {
+            return "语音填词 · 仅填入输入框"
+        }
+        switch voiceController.activeCaptureMode {
+        case .onDeviceSpeech:
+            return "端侧离线语音识别"
+        case .systemSpeech:
+            return "系统语音转文字"
+        case .wavAudioClip:
+            return "录制高保真语音附件"
+        }
+    }
+
+    private var modeIconName: String {
+        switch voiceController.activeCaptureMode {
+        case .wavAudioClip: "waveform"
+        case .onDeviceSpeech, .systemSpeech: "mic.fill"
+        }
+    }
 
     var body: some View {
         let cancelling = voiceController.isCancellingBySlideUp
+        let accentColor: Color = cancelling ? AgyTheme.statusRed : AgyTheme.brandAccent
 
-        VStack(spacing: 14) {
-            // 顶部极细编目眉标
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(cancelling ? Color.red : Color.green)
-                    .frame(width: 6, height: 6)
+        ZStack {
+            Color.black.opacity(0.28)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
-                Text(cancelling ? "撤回语音指令" : "实时语音转写")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .tracking(1.1)
-                    .foregroundStyle(cancelling ? .red : .secondary)
-            }
-
-            // 中央对称包络声波频谱或撤回图标
-            ZStack {
-                if cancelling {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(.red)
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
-                } else {
-                    HStack(spacing: 5) {
-                        ForEach(Array(voiceController.waveformLevels.enumerated()), id: \.offset) { index, rawLevel in
-                            let weight = envelopeWeights[index % envelopeWeights.count]
-                            let barHeight = max(6, rawLevel * weight * 38)
-                            Capsule()
-                                .fill(Color.primary)
-                                .frame(width: 3.5, height: barHeight)
-                                .animation(.spring(response: 0.14, dampingFraction: 0.68), value: rawLevel)
-                        }
-                    }
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            VStack(spacing: 16) {
+                HStack(spacing: 6) {
+                    Image(systemName: cancelling ? "trash" : modeIconName)
+                        .font(.caption.weight(.semibold))
+                    Text(cancelling ? "松开手指即可取消" : modeBadgeText)
+                        .font(.caption.weight(.semibold))
                 }
-            }
-            .frame(height: 40)
-
-            // 实时识别文本区
-            Text(displayTranscript)
-                .font(.system(size: 13.5, weight: .medium))
-                .lineSpacing(3)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .frame(width: 204)
-                .foregroundStyle(voiceController.liveTranscript.isEmpty ? .secondary : .primary)
-
-            // 底部微胶囊操作提示
-            Text(cancelling ? "松开手指即取消" : "松开发送 · 上滑取消")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(cancelling ? .red : .secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .foregroundStyle(cancelling ? AgyTheme.statusRed : AgyTheme.secondaryText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
                 .background(
-                    cancelling ? Color.red.opacity(0.12) : Color.primary.opacity(0.05),
-                    in: .capsule
+                    (cancelling ? AgyTheme.statusRed : AgyTheme.primaryText).opacity(0.10),
+                    in: Capsule()
                 )
+
+                // 7 柱对称音频电平波形
+                HStack(spacing: 6) {
+                    ForEach(Array(voiceController.waveformLevels.enumerated()), id: \.offset) { idx, rawLevel in
+                        let weight = envelopeWeights[idx % envelopeWeights.count]
+                        let barHeight = max(8.0, CGFloat(rawLevel) * weight * 42.0)
+                        Capsule()
+                            .fill(accentColor)
+                            .frame(width: 4.5, height: barHeight)
+                            .animation(.linear(duration: 0.08), value: barHeight)
+                    }
+                }
+                .frame(height: 46)
+
+                if voiceController.isAudioClipMode {
+                    Text(formatDuration(voiceController.recordingDurationSec))
+                        .font(.title3.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(AgyTheme.primaryText)
+                } else {
+                    let preview = voiceController.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Text(preview.isEmpty ? "正在聆听，请说话..." : preview)
+                        .font(.subheadline)
+                        .foregroundStyle(preview.isEmpty ? AgyTheme.tertiaryText : AgyTheme.primaryText)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .frame(maxWidth: 240)
+                }
+
+                Text(cancelling ? "向上滑出取消范围恢复录音" : "松手结束 · 向上滑动取消")
+                    .font(.caption2)
+                    .foregroundStyle(cancelling ? AgyTheme.statusRed : AgyTheme.tertiaryText)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 22)
+            .frame(minWidth: 264, maxWidth: 310)
+            .agyGlassCard(
+                cornerRadius: 24,
+                interactive: false,
+                tint: cancelling
+                    ? Color(light: Color(hex: 0xFEECEE, alpha: 0.88), dark: Color(hex: 0x3A1D22, alpha: 0.88))
+                    : AgyTheme.composerGlassTint
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(
+                        cancelling ? AgyTheme.statusRed.opacity(0.45) : AgyTheme.glassHighlightEdge.opacity(0.55),
+                        lineWidth: 0.7
+                    )
+            }
+            .transition(.scale(scale: 0.94).combined(with: .opacity))
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 20)
-        .background(.ultraThickMaterial, in: .rect(cornerRadius: 24))
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(cancelling ? Color.red.opacity(0.35) : Color.primary.opacity(0.1), lineWidth: 0.75)
-        }
-        .shadow(color: .black.opacity(0.12), radius: 24, x: 0, y: 10)
-        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: cancelling)
     }
 
-    private var displayTranscript: String {
-        if !voiceController.liveTranscript.isEmpty {
-            return voiceController.liveTranscript
-        }
-        return voiceController.isCancellingBySlideUp ? "松开后本条内容不会发送" : "请直接说出指令..."
+    private func formatDuration(_ sec: Int) -> String {
+        let clamped = max(0, sec)
+        let m = clamped / 60
+        let s = clamped % 60
+        return String(format: "%02d:%02d", m, s)
     }
 }

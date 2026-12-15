@@ -2,8 +2,8 @@ import Foundation
 import SwiftUI
 import Observation
 
-/// 全局外观模式（同时控制原生应用与内嵌网页的浅色 / 暗色 / 跟随系统）
-enum AppColorScheme: String, Codable, CaseIterable, Identifiable, Sendable {
+/// 全局外观模式（同时控制原生应用、远端设置同步与内嵌网页的浅色 / 暗色 / 跟随系统）
+nonisolated enum AppColorScheme: String, Codable, CaseIterable, Identifiable, Sendable {
     case system = "跟随系统"
     case light = "浅色"
     case dark = "暗色"
@@ -25,10 +25,27 @@ enum AppColorScheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dark: return "dark"
         }
     }
+
+    /// 对应远端 RemoteUserSettings.themeMode 字段值（1=暗色，2=浅色，3=跟随系统）
+    var protoThemeMode: Int {
+        switch self {
+        case .dark: return 1
+        case .light: return 2
+        case .system: return 3
+        }
+    }
+
+    static func fromProtoThemeMode(_ mode: Int) -> AppColorScheme {
+        switch mode {
+        case 1: return .dark
+        case 2: return .light
+        default: return .system
+        }
+    }
 }
 
 /// 隧道连接运行状态
-enum TunnelStatus: Equatable, Sendable {
+nonisolated enum TunnelStatus: Equatable, Sendable {
     case idle
     case connecting
     case connected(latencyMs: Int?)
@@ -73,20 +90,11 @@ enum TunnelStatus: Equatable, Sendable {
     }
 }
 
-/// 应用全局可观察状态（负责持久化代理配置、自动捕获的远程设备记忆库与首次引导状态）
+/// 应用全局可观察状态（负责持久化代理配置、自动捕获的远程设备记忆库、原生工作台记忆上下文与引导状态）
 @MainActor
 @Observable
 final class AppState {
-    private enum StorageKeys {
-        static let proxyConfig = "agy.public.proxyConfig"
-        static let cachedNodes = "agy.public.cachedNodes"
-        static let activeURL = "agy.public.activeURL"
-        static let rememberedDevices = "agy.public.rememberedDevices"
-        static let useNativeInputBar = "agy.public.useNativeInputBar"
-        static let autoSendOnVoiceRelease = "agy.public.autoSendOnVoiceRelease"
-        static let appColorScheme = "agy.public.appColorScheme"
-        static let hasCompletedOnboarding = "agy.public.hasCompletedOnboarding"
-    }
+    private static let excludedModelNames: Set<String> = ["High", "Medium", "Low", "Turbo", "Fast"]
 
     var proxyConfig: ProxyConfig {
         didSet { Self.saveCodable(proxyConfig, forKey: StorageKeys.proxyConfig) }
@@ -105,6 +113,11 @@ final class AppState {
         didSet { UserDefaults.standard.set(activeURLString, forKey: StorageKeys.activeURL) }
     }
 
+    /// 缓存的订阅链接
+    var subscriptionURL: String {
+        didSet { UserDefaults.standard.set(subscriptionURL, forKey: StorageKeys.subscriptionURL) }
+    }
+
     /// 自动捕获并持久记忆的用户远程设备列表
     var rememberedDevices: [RememberedDevice] {
         didSet { Self.saveCodable(rememberedDevices, forKey: StorageKeys.rememberedDevices) }
@@ -118,7 +131,12 @@ final class AppState {
     /// 控制引导弹窗展示（首次启动自动打开，也可从设置页随时重看）
     var showOnboardingSheet: Bool = false
 
-    /// 是否启用底部 SwiftUI 原生悬浮输入岛
+    /// 是否启用原生工作台（默认开启；关闭后切回 WebView 兜底）
+    var useNativeWorkspace: Bool {
+        didSet { UserDefaults.standard.set(useNativeWorkspace, forKey: StorageKeys.useNativeWorkspace) }
+    }
+
+    /// 是否在网页模式下启用底部 SwiftUI 原生悬浮输入岛
     var useNativeInputBar: Bool {
         didSet { UserDefaults.standard.set(useNativeInputBar, forKey: StorageKeys.useNativeInputBar) }
     }
@@ -128,27 +146,64 @@ final class AppState {
         didSet { UserDefaults.standard.set(autoSendOnVoiceRelease, forKey: StorageKeys.autoSendOnVoiceRelease) }
     }
 
-    /// 全局外观模式（同步控制应用本身与网页端主题）
+    /// 语音识别引擎偏好
+    var voiceRecognitionEngine: VoiceRecognitionEngine {
+        didSet { UserDefaults.standard.set(voiceRecognitionEngine.rawValue, forKey: StorageKeys.voiceRecognitionEngine) }
+    }
+
+    /// 是否已提示过长按语音使用说明
+    var hasPromptedVoiceHint: Bool {
+        didSet { UserDefaults.standard.set(hasPromptedVoiceHint, forKey: StorageKeys.hasPromptedVoiceHint) }
+    }
+
+    /// 全局外观模式（同步控制应用本身、远端设置与网页端主题）
     var appColorScheme: AppColorScheme {
         didSet { UserDefaults.standard.set(appColorScheme.rawValue, forKey: StorageKeys.appColorScheme) }
     }
 
+    /// 原生工作台 Fast-Path 记忆的最近主机与会话上下文
+    var lastInstanceUuid: String {
+        didSet { UserDefaults.standard.set(lastInstanceUuid, forKey: StorageKeys.lastInstanceUuid) }
+    }
+
+    var lastInstanceName: String {
+        didSet { UserDefaults.standard.set(lastInstanceName, forKey: StorageKeys.lastInstanceName) }
+    }
+
+    var lastCascadeId: String {
+        didSet { UserDefaults.standard.set(lastCascadeId, forKey: StorageKeys.lastCascadeId) }
+    }
+
+    var lastCascadeTitle: String {
+        didSet { UserDefaults.standard.set(lastCascadeTitle, forKey: StorageKeys.lastCascadeTitle) }
+    }
+
+    var lastCascadeStepCount: Int {
+        didSet { UserDefaults.standard.set(lastCascadeStepCount, forKey: StorageKeys.lastCascadeStepCount) }
+    }
+
+    var lastWorkspaceUri: String {
+        didSet { UserDefaults.standard.set(lastWorkspaceUri, forKey: StorageKeys.lastWorkspaceUri) }
+    }
+
     var tunnelStatus: TunnelStatus = .idle
     var pageProgress: Double = 0.0
-    var isPageLoading: Bool = true
+    var isPageLoading: Bool = false
     var pageLoadError: String?
     var isOnAuthPage: Bool = false
-    /// 网页中是否实际存在可用的对话输入框（仅检测到输入框时才显示底部自定义输入岛）
+    /// 网页中是否实际存在可用的对话输入框
     var hasDetectedRemoteInput: Bool = false
     /// 当前网页输入框中已添加的待发送图片/文件附件
     var pendingAttachments: [RemoteAttachment] = []
-    /// 当前网页选中的模型名称（如 Gemini 4 Hydrogen Medium）
+    /// 当前选中的模型标签/徽标
     var activeModelName: String = ""
-    /// 从网页模型选择菜单中读取出的可选模型列表
+    /// 从网页模型选择菜单或远端同步读取出的可选模型列表
     var availableModels: [String] = []
     var hasPendingApproval: Bool = false
     var pendingApprovalHint: String = ""
     var toastMessage: String?
+
+    private var toastDismissTask: Task<Void, Never>?
 
     /// 当前 URL 对应的已记忆设备（若正处于某台远程设备中）
     var currentActiveDevice: RememberedDevice? {
@@ -159,7 +214,7 @@ final class AppState {
     init() {
         let defaults = UserDefaults.standard
         let loadedDevices = (Self.loadCodable([RememberedDevice].self, forKey: StorageKeys.rememberedDevices) ?? [])
-            .filter { !["High", "Medium", "Low", "Turbo", "Fast"].contains($0.displayName) }
+            .filter { !Self.excludedModelNames.contains($0.displayName) }
         self.rememberedDevices = loadedDevices
 
         let loadedProxy = Self.loadCodable(ProxyConfig.self, forKey: StorageKeys.proxyConfig) ?? ProxyConfig()
@@ -181,18 +236,25 @@ final class AppState {
             Self.saveCodable(cleanedCachedNodes, forKey: StorageKeys.cachedNodes)
         }
 
-        // 默认打开用户最近访问的记忆设备；若为新用户则打开官方通用入口 antigravity.google.com
         if let savedURL = defaults.string(forKey: StorageKeys.activeURL), !savedURL.isEmpty {
             self.activeURLString = savedURL
         } else if let latestDevice = loadedDevices.first {
             self.activeURLString = latestDevice.lastURLString
         } else {
-            self.activeURLString = RememberedDevice.officialPortalURL
+            self.activeURLString = AppConstants.officialPortalURL
         }
+
+        self.subscriptionURL = defaults.string(forKey: StorageKeys.subscriptionURL) ?? ""
 
         let completed = defaults.bool(forKey: StorageKeys.hasCompletedOnboarding)
         self.hasCompletedOnboarding = completed
         self.showOnboardingSheet = !completed
+
+        if defaults.object(forKey: StorageKeys.useNativeWorkspace) == nil {
+            self.useNativeWorkspace = true
+        } else {
+            self.useNativeWorkspace = defaults.bool(forKey: StorageKeys.useNativeWorkspace)
+        }
 
         if defaults.object(forKey: StorageKeys.useNativeInputBar) == nil {
             self.useNativeInputBar = true
@@ -206,11 +268,77 @@ final class AppState {
             self.autoSendOnVoiceRelease = defaults.bool(forKey: StorageKeys.autoSendOnVoiceRelease)
         }
 
+        self.voiceRecognitionEngine = VoiceRecognitionEngine.fromId(
+            defaults.string(forKey: StorageKeys.voiceRecognitionEngine)
+        )
+        self.hasPromptedVoiceHint = defaults.bool(forKey: StorageKeys.hasPromptedVoiceHint)
+
         if let rawScheme = defaults.string(forKey: StorageKeys.appColorScheme),
            let parsedScheme = AppColorScheme(rawValue: rawScheme) {
             self.appColorScheme = parsedScheme
         } else {
             self.appColorScheme = .system
+        }
+
+        self.lastInstanceUuid = defaults.string(forKey: StorageKeys.lastInstanceUuid) ?? ""
+        self.lastInstanceName = defaults.string(forKey: StorageKeys.lastInstanceName) ?? ""
+        self.lastCascadeId = defaults.string(forKey: StorageKeys.lastCascadeId) ?? ""
+        self.lastCascadeTitle = defaults.string(forKey: StorageKeys.lastCascadeTitle) ?? ""
+        self.lastCascadeStepCount = defaults.integer(forKey: StorageKeys.lastCascadeStepCount)
+        self.lastWorkspaceUri = defaults.string(forKey: StorageKeys.lastWorkspaceUri) ?? ""
+    }
+
+    func completeOnboarding() {
+        hasCompletedOnboarding = true
+        showOnboardingSheet = false
+    }
+
+    func updateLastInstance(uuid: String, name: String) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if uuid == lastInstanceUuid && (cleanName.isEmpty || cleanName == lastInstanceName) {
+            return
+        }
+        lastInstanceUuid = uuid
+        if !cleanName.isEmpty {
+            lastInstanceName = cleanName
+        }
+    }
+
+    func updateLastConversation(cascadeId: String, title: String, stepCount: Int, workspaceUri: String) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanWs = workspaceUri.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextTitle = (!cleanTitle.isEmpty && cleanTitle != "加载会话中...") ? cleanTitle : lastCascadeTitle
+        let nextCount = stepCount > 0 ? stepCount : (cascadeId != lastCascadeId ? 0 : lastCascadeStepCount)
+        let nextWs = !cleanWs.isEmpty ? cleanWs : (cascadeId != lastCascadeId ? "" : lastWorkspaceUri)
+
+        if cascadeId == lastCascadeId &&
+            nextTitle == lastCascadeTitle &&
+            nextCount == lastCascadeStepCount &&
+            nextWs == lastWorkspaceUri {
+            return
+        }
+        lastCascadeId = cascadeId
+        lastCascadeTitle = nextTitle
+        lastCascadeStepCount = nextCount
+        lastWorkspaceUri = nextWs
+    }
+
+    func updatePendingApproval(pending: Bool, hint: String) {
+        hasPendingApproval = pending
+        pendingApprovalHint = hint
+    }
+
+    func recordNativeInstance(uuid: String, name: String) {
+        guard !uuid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let portalURL = "\(AppConstants.officialPortalURL)/r/\(uuid)"
+        recordDetectedDevice(urlString: portalURL, hostNameHint: name)
+    }
+
+    func isEffectiveDarkTheme(systemColorScheme: ColorScheme) -> Bool {
+        switch appColorScheme {
+        case .dark: return true
+        case .light: return false
+        case .system: return systemColorScheme == .dark
         }
     }
 
@@ -226,9 +354,10 @@ final class AppState {
         if let idx = rememberedDevices.firstIndex(where: { $0.deviceSlug == slug }) {
             var existing = rememberedDevices[idx]
             existing.lastURLString = urlString
-            existing.lastVisitedAt = Date()
-            // 若探测到了真实的机器主机名且此前只是默认短编号，则自动更新为真实主机名
-            if !cleanedHost.isEmpty && (existing.displayName.hasPrefix("远程主机 ") || existing.displayName == slug) {
+            existing.lastVisitedAt = .now
+            if !cleanedHost.isEmpty &&
+                !Self.excludedModelNames.contains(cleanedHost) &&
+                (existing.displayName.hasPrefix("远程主机 ") || existing.displayName.hasPrefix("工作台-") || existing.displayName == slug) {
                 existing.displayName = cleanedHost
             }
             if !cleanedProject.isEmpty {
@@ -238,16 +367,22 @@ final class AppState {
             rememberedDevices.insert(existing, at: 0)
         } else {
             let shortCode = String(slug.prefix(8))
-            let initialName = cleanedHost.isEmpty ? "远程主机 \(shortCode)" : cleanedHost
+            let initialName = (!cleanedHost.isEmpty && !Self.excludedModelNames.contains(cleanedHost))
+                ? cleanedHost
+                : "工作台-\(String(slug.prefix(6)))"
             let newDevice = RememberedDevice(
                 deviceSlug: slug,
                 displayName: initialName,
                 lastProjectName: cleanedProject,
                 lastURLString: urlString,
-                lastVisitedAt: Date()
+                lastVisitedAt: .now
             )
             rememberedDevices.insert(newDevice, at: 0)
-            showToast("已自动记忆设备：\(initialName)")
+            if initialName == "工作台-\(String(slug.prefix(6)))" {
+                showToast("已自动记忆设备：远程主机 \(shortCode)")
+            } else {
+                showToast("已自动记忆设备：\(initialName)")
+            }
         }
     }
 
@@ -275,10 +410,12 @@ final class AppState {
 
     func showToast(_ text: String) {
         toastMessage = text
-        Task { @MainActor in
+        toastDismissTask?.cancel()
+        toastDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.4))
-            if toastMessage == text {
-                toastMessage = nil
+            guard !Task.isCancelled, let self else { return }
+            if self.toastMessage == text {
+                self.toastMessage = nil
             }
         }
     }

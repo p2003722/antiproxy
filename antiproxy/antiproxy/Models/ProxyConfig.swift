@@ -105,4 +105,9 @@ nonisolated struct ProxyConfig: Codable, Equatable, Hashable, Sendable {
             return "\(displayName) · \(protocolBadgeText)"
         }
     }
+
+    /// 稳定的节点唯一标识键（用于延迟映射、去重与节点比较）
+    var nodeKey: String {
+        "\(protocolType.rawValue)|\(host)|\(port)|\(credential)|\(network)|\(security)|\(sni)|\(realityPublicKey)"
+    }
 }

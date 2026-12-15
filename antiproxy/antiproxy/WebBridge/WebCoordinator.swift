@@ -5,6 +5,24 @@ import Network
 import Security
 import Observation
 
+/// 线程安全代理配置快照盒（供后台网络传输层在非 MainActor 上安全读取最新代理）
+private nonisolated final class ProxySnapshotBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var snapshot: (config: ProxyConfiguration?, generation: Int) = (nil, 0)
+
+    func get() -> (config: ProxyConfiguration?, generation: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshot
+    }
+
+    func set(_ config: ProxyConfiguration?, generation: Int) {
+        lock.lock()
+        snapshot = (config, generation)
+        lock.unlock()
+    }
+}
+
 /// 负责管理 WKWebView 实例、应用内免 VPN 代理绑定以及与原生 SwiftUI 的双向指令通信
 @MainActor
 @Observable
@@ -15,24 +33,41 @@ final class WebCoordinator: NSObject {
     private var progressObservation: NSKeyValueObservation?
     private var loadingObservation: NSKeyValueObservation?
     private var urlObservation: NSKeyValueObservation?
-    private var currentProxyConfiguration: ProxyConfiguration?
+    private(set) var currentProxyConfiguration: ProxyConfiguration?
+    private(set) var proxyGeneration: Int = 0
+    private nonisolated let proxySnapshotBox = ProxySnapshotBox()
+
+    /// 跨线程安全读取当前本地代理配置与代际版本号（用于 Boq HTTP 客户端检测变更）
+    nonisolated func currentProxySnapshot() -> (config: ProxyConfiguration?, generation: Int) {
+        proxySnapshotBox.get()
+    }
+
+    private func setProxySnapshot(_ config: ProxyConfiguration?) {
+        currentProxyConfiguration = config
+        proxyGeneration += 1
+        proxySnapshotBox.set(config, generation: proxyGeneration)
+    }
     /// 当 WebView 尚未完成 makeView 挂载时暂存待加载 URL，挂载完成瞬间立即补发请求
     private var pendingURLString: String?
     /// 记录最近一次跨 Frame 消息注入是否已被任意子 Frame 确认命中
     private var lastInjectHitConfirmed: Bool = false
     /// 记录各个 Frame 当前是否探测到可用输入框（只要有任意 Frame 存在即展示底部输入岛）
     private var framesWithComposer: Set<String> = []
+    private var currentPageURL: String = ""
+    private var waitingForAuthCompletion: Bool = false
+    private var hasEnteredAuthPageSinceLogin: Bool = false
+    private var latencyProbeTask: Task<Void, Never>?
+
+    var onProxyReady: (() -> Void)?
+    var onAuthPageCompleted: (() -> Void)?
+    var onRequestNativeAttachments: (() -> Void)?
 
     /// 标准 Safari 标识（按平台区分移动端与桌面端，确保 Google 登录与远程工作台最佳显示比例）
     static var standardSafariUA: String {
-        #if os(macOS)
-        return "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-        #else
-        return "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
-        #endif
+        AppConstants.platformSafariUA
     }
 
-    func attach(webView: WKWebView, appState: AppState) {
+    func attach(webView: WKWebView, appState: AppState, initialURLOverride: String? = nil) {
         self.webView = webView
         self.appState = appState
 
@@ -52,17 +87,27 @@ final class WebCoordinator: NSObject {
 
         urlObservation = webView.observe(\.url, options: [.initial, .new]) { [weak self] _, change in
             let currentURL = change.newValue ?? nil
-            let currentHost = currentURL?.host()?.lowercased() ?? ""
             let fullURLString = currentURL?.absoluteString ?? ""
-            let isAuth = currentHost.contains("accounts.google.") || currentHost.contains("accounts.youtube.")
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.appState?.isOnAuthPage = isAuth
-                if !isAuth, !fullURLString.isEmpty, AppState.extractDeviceSlug(from: fullURLString) != nil {
-                    self.appState?.activeURLString = fullURLString
-                    self.appState?.recordDetectedDevice(urlString: fullURLString)
+                if !fullURLString.isEmpty && fullURLString != "about:blank" {
+                    self.currentPageURL = fullURLString
+                    self.updateURLRelatedState(fullURLString)
                 }
             }
+        }
+
+        // 登录覆层或显式覆盖 URL 时优先加载覆盖目标，否则保持既有状态
+        if let override = initialURLOverride, !override.isEmpty {
+            if currentProxyConfiguration != nil || appState.proxyConfig.protocolType == .direct {
+                loadURL(override)
+            } else {
+                let cfg = appState.proxyConfig
+                Task { @MainActor [weak self] in
+                    await self?.applyProxyAndLoad(config: cfg, urlString: override)
+                }
+            }
+            return
         }
 
         // 若 .task 在视图创建前已请求了代理和 URL，在此补发加载；否则直接启动初始代理与页面加载
@@ -70,28 +115,65 @@ final class WebCoordinator: NSObject {
             pendingURLString = nil
             loadURL(pending)
         } else if webView.url == nil {
-            let cfg = appState.proxyConfig
-            let target = appState.activeURLString
-            Task { @MainActor [weak self] in
-                await self?.applyProxyAndLoad(config: cfg, urlString: target)
+            if currentProxyConfiguration != nil || appState.proxyConfig.protocolType == .direct {
+                loadURL(appState.activeURLString)
+            } else {
+                let cfg = appState.proxyConfig
+                let target = appState.activeURLString
+                Task { @MainActor [weak self] in
+                    await self?.applyProxyAndLoad(config: cfg, urlString: target)
+                }
             }
         }
+    }
+
+    func detachWebView(_ wv: WKWebView? = nil) {
+        if let wv, self.webView !== wv { return }
+        progressObservation?.invalidate()
+        loadingObservation?.invalidate()
+        urlObservation?.invalidate()
+        progressObservation = nil
+        loadingObservation = nil
+        urlObservation = nil
+        self.webView?.stopLoading()
+        self.webView = nil
+    }
+
+    func ensureTunnelReady() async {
+        guard let appState else { return }
+        await applyProxyAndLoad(config: appState.proxyConfig, urlString: appState.activeURLString)
+    }
+
+    func beginAuthLoginFlow() {
+        waitingForAuthCompletion = true
+        hasEnteredAuthPageSinceLogin = false
+        loadURL(AppConstants.officialPortalURL)
+    }
+
+    func cancelAuthLoginFlow() {
+        waitingForAuthCompletion = false
+        hasEnteredAuthPageSinceLogin = false
     }
 
     /// 应用代理配置到 WKWebsiteDataStore（仅作用于当前 App WebView，不触发系统全局 VPN）
     func applyProxyAndLoad(config: ProxyConfig, urlString: String? = nil) async {
         guard let appState else { return }
         let targetURLString = urlString ?? appState.activeURLString
+        let shouldLoadWeb = !appState.useNativeWorkspace || waitingForAuthCompletion || webView != nil
         appState.pageLoadError = nil
-        appState.isPageLoading = true
+        appState.isPageLoading = shouldLoadWeb
+        latencyProbeTask?.cancel()
         let dataStore = WKWebsiteDataStore.default()
 
         if config.protocolType == .direct {
             localProxyServer.stop()
-            currentProxyConfiguration = nil
+            setProxySnapshot(nil)
             dataStore.proxyConfigurations = []
             appState.tunnelStatus = .idle
-            loadURL(targetURLString)
+            if shouldLoadWeb {
+                loadURL(targetURLString)
+            }
+            onProxyReady?()
             return
         }
 
@@ -139,41 +221,62 @@ final class WebCoordinator: NSObject {
                 }
             }
 
-            currentProxyConfiguration = proxyConfiguration
+            setProxySnapshot(proxyConfiguration)
             dataStore.proxyConfigurations = [proxyConfiguration]
 
-            // 先立刻发起页面加载，不因测速阻塞首屏打开速度
-            loadURL(targetURLString)
+            // 若在网页/登录模式立即发起加载；纯原生冷启动不阻塞拉起 WebView
+            if shouldLoadWeb {
+                loadURL(targetURLString)
+            }
+            onProxyReady?()
 
-            // 直接通过当前建立的代理端口请求 Google generate_204 测量真实 HTTP 延迟（不与运行中的 Xray 实例冲突）
-            let pingMs = await LocalProxyServer.probeActiveProxy(proxyConfiguration)
-            if let pingMs {
-                appState.nodeLatencies[config] = pingMs
-                appState.tunnelStatus = .connected(latencyMs: pingMs)
-            } else if appState.cachedNodes.count > 1 {
-                let pool = appState.cachedNodes
-                let map = await localProxyServer.pingNodesBatch(pool, timeoutSeconds: 5)
-                appState.nodeLatencies = map
-                appState.hasCompletedLatencyTest = true
-                let ranked = LocalProxyServer.rankNodesByLatency(pool, latencies: map)
-                appState.cachedNodes = ranked
-                if let best = ranked.first, let bestMs = map[best], best != config {
-                    appState.proxyConfig = best
-                    let newPort = try await localProxyServer.start(with: best)
-                    if let nwPort = NWEndpoint.Port(rawValue: newPort) {
-                        let ep = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
-                        let newProxyCfg = ProxyConfiguration(socksv5Proxy: ep)
-                        currentProxyConfiguration = newProxyCfg
-                        dataStore.proxyConfigurations = [newProxyCfg]
+            latencyProbeTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !shouldLoadWeb {
+                    try? await Task.sleep(for: .milliseconds(900))
+                }
+                guard !Task.isCancelled, let appState = self.appState else { return }
+
+                let pingMs = await LocalProxyServer.probeActiveProxy(proxyConfiguration)
+                guard !Task.isCancelled else { return }
+
+                if let pingMs {
+                    appState.nodeLatencies[config] = pingMs
+                    appState.tunnelStatus = .connected(latencyMs: pingMs)
+                } else if appState.cachedNodes.count > 1 {
+                    let pool = appState.cachedNodes
+                    let map = await self.localProxyServer.pingNodesBatch(pool, timeoutSeconds: 5)
+                    guard !Task.isCancelled else { return }
+
+                    appState.nodeLatencies = map
+                    appState.hasCompletedLatencyTest = true
+                    let ranked = LocalProxyServer.rankNodesByLatency(pool, latencies: map)
+                    appState.cachedNodes = ranked
+                    if let best = ranked.first, let bestMs = map[best], best != config {
+                        appState.proxyConfig = best
+                        do {
+                            let newPort = try await self.localProxyServer.start(with: best)
+                            if let nwPort = NWEndpoint.Port(rawValue: newPort) {
+                                let ep = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+                                let newProxyCfg = ProxyConfiguration(socksv5Proxy: ep)
+                                self.setProxySnapshot(newProxyCfg)
+                                dataStore.proxyConfigurations = [newProxyCfg]
+                            }
+                            appState.tunnelStatus = .connected(latencyMs: bestMs)
+                            appState.showToast("已自动切换至更快节点：\(best.name) (\(bestMs)ms)")
+                            if !appState.useNativeWorkspace || self.waitingForAuthCompletion || self.webView != nil {
+                                self.reloadPage()
+                            }
+                            self.onProxyReady?()
+                        } catch {
+                            appState.tunnelStatus = .failed(error.localizedDescription)
+                        }
+                    } else {
+                        appState.tunnelStatus = .failed("节点超时不可达")
                     }
-                    appState.tunnelStatus = .connected(latencyMs: bestMs)
-                    appState.showToast("已自动切换至更快节点：\(best.name) (\(bestMs)ms)")
-                    reloadPage()
                 } else {
                     appState.tunnelStatus = .failed("节点超时不可达")
                 }
-            } else {
-                appState.tunnelStatus = .failed("节点超时不可达")
             }
         } catch {
             appState.isPageLoading = false
@@ -273,9 +376,36 @@ final class WebCoordinator: NSObject {
         webView?.evaluateJavaScript("window.__agySetColorScheme && window.__agySetColorScheme('\(mode)', \(sysDark ? "true" : "false"));", completionHandler: nil)
     }
 
-    /// 触发网页原本的附件 / 图片选择
+    /// 触发原生或网页附件 / 图片选择
     func triggerAttachmentPicker() {
-        webView?.evaluateJavaScript("window.__agyTriggerAttachment && window.__agyTriggerAttachment();", completionHandler: nil)
+        if let onRequestNativeAttachments {
+            onRequestNativeAttachments()
+        } else {
+            webView?.evaluateJavaScript("window.__agyTriggerAttachment && window.__agyTriggerAttachment();", completionHandler: nil)
+        }
+    }
+
+    /// 直接向网页输入框注入原生挑选好的多文件附件
+    func attachNativeFiles(_ items: [NativePendingAttachment]) {
+        guard !items.isEmpty else { return }
+        let payloadArray: [[String: String]] = items.map { item in
+            [
+                "name": item.name,
+                "mime": item.mime,
+                "base64": item.data.base64EncodedString()
+            ]
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payloadArray),
+              let jsonStr = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.__agyAttachFiles && window.__agyAttachFiles(\(jsonStr));", completionHandler: nil)
+    }
+
+    /// 网页历史回退（若可返回）
+    @discardableResult
+    func goBackIfPossible() -> Bool {
+        guard let webView, webView.canGoBack else { return false }
+        webView.goBack()
+        return true
     }
 
     /// 删除网页输入区中指定索引的待发送附件
@@ -314,6 +444,11 @@ extension WebCoordinator: WKNavigationDelegate, WKUIDelegate, WKScriptMessageHan
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         appState?.isPageLoading = false
         appState?.pageLoadError = nil
+        if let urlStr = webView.url?.absoluteString, !urlStr.isEmpty && urlStr != "about:blank" {
+            currentPageURL = urlStr
+            updateURLRelatedState(urlStr)
+            evaluateAuthCompletionIfNeeded(urlString: urlStr)
+        }
         if let enabled = appState?.useNativeInputBar {
             syncNativeInputBarMode(enabled)
         }
@@ -324,6 +459,41 @@ extension WebCoordinator: WKNavigationDelegate, WKUIDelegate, WKScriptMessageHan
         if let appState, appState.proxyConfig.protocolType != .direct, case .failed = appState.tunnelStatus {
             appState.tunnelStatus = .connected(latencyMs: nil)
             Task { await refreshLatency() }
+        }
+    }
+
+    private func updateURLRelatedState(_ rawUrl: String) {
+        let parsed = URL(string: rawUrl)
+        let host = parsed?.host()?.lowercased() ?? ""
+        let path = parsed?.path().lowercased() ?? ""
+        let isAuth = host.contains("accounts.google.") ||
+            host.contains("accounts.youtube.") ||
+            (host.contains("antigravity.google") && path.contains("/signin"))
+        appState?.isOnAuthPage = isAuth
+        if isAuth {
+            hasEnteredAuthPageSinceLogin = true
+            appState?.hasDetectedRemoteInput = false
+        } else if !rawUrl.isEmpty, AppState.extractDeviceSlug(from: rawUrl) != nil {
+            appState?.activeURLString = rawUrl
+            appState?.recordDetectedDevice(urlString: rawUrl)
+        }
+    }
+
+    private func evaluateAuthCompletionIfNeeded(urlString: String) {
+        guard waitingForAuthCompletion,
+              hasEnteredAuthPageSinceLogin,
+              !(appState?.isOnAuthPage ?? true) else { return }
+        let host = URL(string: urlString)?.host()?.lowercased() ?? ""
+        guard host.contains("antigravity.google") else { return }
+        Task { @MainActor [weak self] in
+            let hasCookie = await BoqHttpClient.hasGoogleSessionCookie()
+            guard let self,
+                  hasCookie,
+                  self.waitingForAuthCompletion,
+                  self.hasEnteredAuthPageSinceLogin else { return }
+            self.waitingForAuthCompletion = false
+            self.hasEnteredAuthPageSinceLogin = false
+            self.onAuthPageCompleted?()
         }
     }
 
@@ -379,7 +549,7 @@ extension WebCoordinator: WKNavigationDelegate, WKUIDelegate, WKScriptMessageHan
             } else {
                 framesWithComposer.remove(frameId)
             }
-            appState?.hasDetectedRemoteInput = !framesWithComposer.isEmpty
+            appState?.hasDetectedRemoteInput = !(appState?.isOnAuthPage ?? false) && !framesWithComposer.isEmpty
             if present && (appState?.availableModels.isEmpty ?? true) {
                 refreshModelOptions()
             }
@@ -415,13 +585,19 @@ extension WebCoordinator: WKNavigationDelegate, WKUIDelegate, WKScriptMessageHan
         case "deviceMetadata":
             let hostName = body["hostName"] as? String
             let projectName = body["projectName"] as? String
-            if let currentURL = webView?.url?.absoluteString,
-               AppState.extractDeviceSlug(from: currentURL) != nil {
+            let urlNow = !currentPageURL.isEmpty ? currentPageURL : (webView?.url?.absoluteString ?? appState?.activeURLString ?? "")
+            if !urlNow.isEmpty, AppState.extractDeviceSlug(from: urlNow) != nil {
                 appState?.recordDetectedDevice(
-                    urlString: currentURL,
+                    urlString: urlNow,
                     hostNameHint: hostName,
                     projectHint: projectName
                 )
+            }
+        case "urlChange":
+            if let newUrl = body["url"] as? String, !newUrl.isEmpty {
+                currentPageURL = newUrl
+                updateURLRelatedState(newUrl)
+                evaluateAuthCompletionIfNeeded(urlString: newUrl)
             }
         default:
             break

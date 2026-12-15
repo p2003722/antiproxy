@@ -1,467 +1,550 @@
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
-/// 悬浮收敛式双模输入岛（支持附件缩略图预览与删除、远端模型切换、快捷指令与微信手感对讲输入）
+/// WorkBuddy 同款一体式液态玻璃圆角输入舱（内部集成：待发附件缩略图 + 输入/按住说话区 + 声波/模型/+附件/发送停止底部工具行）
 struct VoiceInputBar: View {
-    @Bindable var appState: AppState
-    let voiceController: VoiceInputController
+    let appState: AppState
     let coordinator: WebCoordinator
+    var remoteController: RemoteWorkspaceController? = nil
+    let voiceController: VoiceInputController
+    var onOpenModelPicker: () -> Void = {}
+    var onOpenAttachmentPicker: () -> Void = {}
+    var onAfterSend: () -> Void = {}
 
-    @State private var isKeyboardMode: Bool = false
     @State private var draftText: String = ""
-    @State private var pressStartFeedbackTrigger: Int = 0
-    @State private var releaseSendFeedbackTrigger: Int = 0
+    @State private var isVoiceHoldMode: Bool = false
+    @State private var isHoldBarRecording: Bool = false
+    @State private var isDraftLongPressRecording: Bool = false
     @FocusState private var isTextFieldFocused: Bool
 
-    private let cancelSlideThreshold: CGFloat = -56
+    private var isNativeActive: Bool {
+        appState.useNativeWorkspace && remoteController != nil
+    }
 
-    #if os(macOS)
-    private let controlHeight: CGFloat = 36
-    private let outerRadius: CGFloat = 22
-    private let containerPadding: CGFloat = 5
-    #else
-    private let controlHeight: CGFloat = 44
-    private let outerRadius: CGFloat = 26
-    private let containerPadding: CGFloat = 5
-    #endif
+    private var hasTextDraft: Bool {
+        !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
-    private var innerRadius: CGFloat { outerRadius - containerPadding }
+    private var attachmentCount: Int {
+        if let rc = remoteController, isNativeActive {
+            return rc.pendingAttachments.count
+        }
+        return appState.pendingAttachments.count
+    }
+
+    private var canSend: Bool {
+        if isVoiceHoldMode { return false }
+        if let rc = remoteController, isNativeActive, rc.isSending {
+            return false
+        }
+        return hasTextDraft || attachmentCount > 0
+    }
+
+    private var modelBadgeText: String {
+        if let rc = remoteController, isNativeActive {
+            return formatCompactModelBadge(
+                selectedSelection: rc.selectedModelSelection,
+                selectedModel: rc.selectedModel,
+                families: rc.modelFamilies,
+                fallbackName: appState.activeModelName
+            )
+        }
+        return appState.activeModelName.isEmpty ? "选择模型" : appState.activeModelName
+    }
+
+    private var speechRecognitionEnabled: Bool {
+        appState.voiceRecognitionEngine != .audioClip
+    }
+
+    private var cardGlassTint: Color {
+        if voiceController.isRecording && voiceController.isCancellingBySlideUp {
+            return Color(light: Color(hex: 0xFEECEE, alpha: 0.86), dark: Color(hex: 0x3A1D22, alpha: 0.84))
+        }
+        if voiceController.isRecording {
+            return Color(light: Color(hex: 0xEEF4FF, alpha: 0.86), dark: Color(hex: 0x1B2740, alpha: 0.84))
+        }
+        return AgyTheme.composerGlassTint
+    }
+
+    private var activeBorderColor: Color? {
+        if voiceController.isRecording && voiceController.isCancellingBySlideUp {
+            return AgyTheme.statusRed.copyAlpha(0.65)
+        }
+        if voiceController.isRecording {
+            return AgyTheme.brandAccent.copyAlpha(0.65)
+        }
+        return nil
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // 0. 附件缩略图预览条（当检测到网页已选图片/文件时自动浮现，支持点击右上角 × 删除）
-            if !appState.pendingAttachments.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(Array(appState.pendingAttachments.enumerated()), id: \.element.id) { index, item in
-                            attachmentThumbnailView(item: item, index: index)
-                        }
-                    }
-                }
-                .contentMargins(.horizontal, 14, for: .scrollContent)
-                .scrollIndicators(.hidden)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
-            // 1. 极简快捷指令 + 远端模型切换微标签
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    modelSwitcherCapsule
-
-                    ForEach(QuickSlashCommand.presets) { cmd in
-                        Button {
-                            handleQuickCommand(cmd)
-                        } label: {
-                            Text(cmd.label)
-                                .font(.system(size: 12, weight: .medium, design: cmd.label.hasPrefix("/") ? .monospaced : .default))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 5.5)
-                                .background(.regularMaterial, in: .capsule)
-                                .overlay {
-                                    Capsule()
-                                        .strokeBorder(.primary.opacity(0.09), lineWidth: 0.5)
-                                }
-                        }
-                        .buttonStyle(SubtleScaleButtonStyle())
-                    }
-
-                    Button {
-                        pasteFromClipboard()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "doc.on.clipboard")
-                                .font(.system(size: 10.5, weight: .medium))
-                            Text("粘贴")
-                                .font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(.regularMaterial, in: .capsule)
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(.primary.opacity(0.09), lineWidth: 0.5)
-                        }
-                    }
-                    .buttonStyle(SubtleScaleButtonStyle())
-                }
-            }
-            .contentMargins(.horizontal, 14, for: .scrollContent)
-            .scrollIndicators(.hidden)
-
-            // 2. 核心一体式悬浮输入岛
-            HStack(alignment: .bottom, spacing: 6) {
-                Button {
-                    coordinator.triggerAttachmentPicker()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: controlHeight, height: controlHeight)
-                        .background(.primary.opacity(0.06), in: .rect(cornerRadius: innerRadius))
-                }
-                .buttonStyle(SubtleScaleButtonStyle())
-                .accessibilityLabel("选择图片或文件")
-
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                        isKeyboardMode.toggle()
-                        isTextFieldFocused = isKeyboardMode
-                    }
-                } label: {
-                    Image(systemName: isKeyboardMode ? "waveform" : "keyboard")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: controlHeight, height: controlHeight)
-                        .background(.primary.opacity(0.06), in: .rect(cornerRadius: innerRadius))
-                }
-                .buttonStyle(SubtleScaleButtonStyle())
-                .accessibilityLabel(isKeyboardMode ? "切换为按住说话" : "切换为键盘输入")
-
-                if isKeyboardMode {
-                    TextField("输入指令...", text: $draftText, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...5)
-                        .focused($isTextFieldFocused)
-                        .font(.system(size: 15))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: controlHeight)
-                        .onSubmit {
-                            submitDraftText()
-                        }
-                        #if os(macOS)
-                        .onKeyPress(.return, phases: .down) { keyPress in
-                            if keyPress.modifiers.contains(.shift) {
-                                return .ignored
-                            }
-                            submitDraftText()
-                            return .handled
-                        }
-                        #endif
-
-                    let canSend = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    Button {
-                        submitDraftText()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(canSend ? Color(light: .white, dark: .black) : .secondary.opacity(0.45))
-                            .frame(width: controlHeight, height: controlHeight)
-                            .background(
-                                canSend ? Color.primary : Color.primary.opacity(0.06),
-                                in: .rect(cornerRadius: innerRadius)
-                            )
-                    }
-                    .buttonStyle(SubtleScaleButtonStyle())
-                    .disabled(!canSend)
-                    .accessibilityLabel("发送消息")
-                } else {
-                    holdToTalkSurface
-                }
-            }
-            .padding(containerPadding)
-            .background(.ultraThickMaterial, in: .rect(cornerRadius: outerRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
-                    .strokeBorder(
-                        voiceController.isRecording
-                            ? (voiceController.isCancellingBySlideUp ? Color.red.opacity(0.45) : Color.primary.opacity(0.28))
-                            : Color.primary.opacity(0.12),
-                        lineWidth: 0.75
-                    )
-            }
-            .shadow(color: .black.opacity(0.08), radius: 18, x: 0, y: 6)
-            .padding(.horizontal, 12)
+        VStack(spacing: 0) {
+            workBuddyComposerCard
         }
-        .frame(maxWidth: 660)
-        .padding(.bottom, 6)
-        .animation(.spring(response: 0.25, dampingFraction: 0.84), value: appState.pendingAttachments)
-        .sensoryFeedback(.impact(weight: .medium), trigger: pressStartFeedbackTrigger)
-        .sensoryFeedback(.warning, trigger: voiceController.isCancellingBySlideUp) { _, isCancelling in
-            isCancelling
-        }
-        .sensoryFeedback(.success, trigger: releaseSendFeedbackTrigger)
-        .onChange(of: voiceController.errorMessage) {
-            if let err = voiceController.errorMessage {
-                appState.showToast(err)
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .background {
+            if isTextFieldFocused {
+                AgyTheme.pageBackground.ignoresSafeArea(edges: .bottom)
             }
+        }
+        .onChange(of: remoteController?.draftPrefillRequest?.nonce) { _, _ in
+            guard let req = remoteController?.draftPrefillRequest else { return }
+            isVoiceHoldMode = false
+            draftText = req.text
+            isTextFieldFocused = true
+            remoteController?.consumeDraftPrefill(nonce: req.nonce)
         }
     }
 
-    // MARK: - 附件缩略图预览与删除卡片
+    // MARK: - WorkBuddy 一体式液态玻璃输入舱
 
-    private func attachmentThumbnailView(item: RemoteAttachment, index: Int) -> some View {
+    private var workBuddyComposerCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            // 1. 卡片内置待发附件缩略图区（不再飘在卡片外部透字）
+            if attachmentCount > 0 {
+                pendingAttachmentsStrip
+            }
+
+            // 2. 中部输入区（键盘多行输入框 或 按住说话条）
+            if !isVoiceHoldMode {
+                draftInputArea
+            } else {
+                holdToTalkStrip
+            }
+
+            // 3. 底部统一工具行（左：声波/键盘 + 嵌入式模型选择；右：+ 附件 + 发送/停止）
+            bottomToolbarRow
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 10)
+        .padding(.top, 11)
+        .padding(.bottom, 9)
+        .agyGlassCard(cornerRadius: 24, interactive: false, tint: cardGlassTint, shadowed: true)
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(
+                    activeBorderColor ?? AgyTheme.glassHighlightEdge.opacity(0.55),
+                    lineWidth: activeBorderColor != nil ? 1.0 : 0.6
+                )
+        }
+    }
+
+    // MARK: - 1. 内置待发附件缩略图条
+
+    private var pendingAttachmentsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if let rc = remoteController, isNativeActive {
+                    ForEach(Array(rc.pendingAttachments.enumerated()), id: \.element.id) { idx, att in
+                        nativeAttachmentChip(att: att) {
+                            rc.removeNativeAttachment(at: idx)
+                        }
+                    }
+                } else {
+                    ForEach(Array(appState.pendingAttachments.enumerated()), id: \.element.id) { idx, att in
+                        webAttachmentChip(att: att) {
+                            coordinator.removeAttachment(at: idx)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 3)
+        }
+    }
+
+    private func nativeAttachmentChip(att: NativePendingAttachment, onRemove: @escaping () -> Void) -> some View {
         ZStack(alignment: .topTrailing) {
-            Group {
-                if let dataURL = item.thumbnailDataURL, let img = decodeDataURLImage(dataURL) {
-                    img
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    VStack(spacing: 4) {
-                        Image(systemName: item.isImage ? "photo" : "doc")
-                            .font(.system(size: 16))
-                            .foregroundStyle(.secondary)
-                        Text(item.name)
-                            .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.regularMaterial)
+            if att.isImage, let img = AgyImageDecoder.decodeImage(from: att.data, maxPixelSize: 220) {
+                img
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(AgyTheme.border, lineWidth: 0.5)
+                    )
+            } else {
+                VStack(spacing: 4) {
+                    Image(systemName: att.mime.hasPrefix("audio/") ? "waveform" : "doc.text")
+                        .font(.subheadline)
+                        .foregroundStyle(AgyTheme.brandAccent)
+                    Text(att.mime.hasPrefix("audio/") && att.durationSec > 0 ? "\(att.durationSec)秒语音" : att.name)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AgyTheme.primaryText)
+                        .lineLimit(1)
                 }
-            }
-            .frame(width: 56, height: 56)
-            .clipShape(.rect(cornerRadius: 12))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
+                .padding(.horizontal, 8)
+                .frame(width: 72, height: 56)
+                .background(AgyTheme.glassInnerControl, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(AgyTheme.border, lineWidth: 0.5)
+                )
             }
 
-            Button {
-                coordinator.removeAttachment(at: index)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Color.black.opacity(0.75), in: .circle)
-                    .overlay {
-                        Circle().strokeBorder(.white.opacity(0.3), lineWidth: 0.5)
-                    }
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white, .black.opacity(0.65))
             }
-            .offset(x: 5, y: -5)
-            .accessibilityLabel("移除附件")
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
         }
-        .padding(.top, 6)
-        .padding(.trailing, 5)
+        .padding(.top, 3)
+        .padding(.trailing, 4)
     }
 
-    // MARK: - 模型切换胶囊菜单
-
-    private var modelSwitcherCapsule: some View {
-        let modelOptions = appState.availableModels.isEmpty ? defaultFallbackModels : appState.availableModels
-        let displayModel = appState.activeModelName.isEmpty ? "模型" : shortenModelName(appState.activeModelName)
-
-        return Menu {
-            Section("选择远端对话模型") {
-                ForEach(modelOptions, id: \.self) { option in
-                    Button {
-                        appState.activeModelName = option
-                        coordinator.selectModel(option)
-                    } label: {
-                        if option == appState.activeModelName {
-                            Label(option, systemImage: "checkmark")
-                        } else {
-                            Text(option)
-                        }
-                    }
+    private func webAttachmentChip(att: RemoteAttachment, onRemove: @escaping () -> Void) -> some View {
+        ZStack(alignment: .topTrailing) {
+            if att.isImage,
+               let url = att.thumbnailDataURL,
+               let img = AgyImageDecoder.decodeImage(fromDataURL: url, maxPixelSize: 220) {
+                img
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 56)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                VStack(spacing: 4) {
+                    Image(systemName: "doc")
+                        .font(.subheadline)
+                        .foregroundStyle(AgyTheme.secondaryText)
+                    Text(att.name)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AgyTheme.primaryText)
+                        .lineLimit(1)
                 }
+                .padding(.horizontal, 8)
+                .frame(width: 68, height: 56)
+                .background(AgyTheme.glassInnerControl, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
-            Section {
-                Button {
-                    coordinator.refreshModelOptions()
-                } label: {
-                    Label("刷新网页可用模型列表", systemImage: "arrow.clockwise")
-                }
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.white, .black.opacity(0.65))
             }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10.5, weight: .medium))
-                Text(displayModel)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.tertiary)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5.5)
-            .background(.regularMaterial, in: .capsule)
-            .overlay {
-                Capsule()
-                    .strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
-            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -4)
         }
+        .padding(.top, 3)
+        .padding(.trailing, 4)
     }
 
-    private var defaultFallbackModels: [String] {
-        [
-            "Gemini 4 Hydrogen Medium",
-            "Gemini 4 Carbon High",
-            "Gemini 4 Flash",
-            "Gemini 4 Pro"
-        ]
-    }
+    // MARK: - 2. 中部打字区与按住说话区
 
-    private func shortenModelName(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "Gemini 4 ", with: "")
-    }
-
-    private func decodeDataURLImage(_ dataURL: String) -> Image? {
-        guard let comma = dataURL.firstIndex(of: ",") else { return nil }
-        let base64 = String(dataURL[dataURL.index(after: comma)...])
-        guard let data = Data(base64Encoded: base64) else { return nil }
-        #if canImport(UIKit)
-        guard let uiImage = UIImage(data: data) else { return nil }
-        return Image(uiImage: uiImage)
-        #elseif canImport(AppKit)
-        guard let nsImage = NSImage(data: data) else { return nil }
-        return Image(nsImage: nsImage)
-        #else
-        return nil
-        #endif
-    }
-
-    // MARK: - 微信级按住说话触控条
-
-    private var holdToTalkSurface: some View {
-        let recording = voiceController.isRecording
-        let cancelling = voiceController.isCancellingBySlideUp
-
-        return HStack(spacing: 8) {
-            Spacer(minLength: 0)
-
-            Image(systemName: recording ? (cancelling ? "arrow.uturn.backward" : "waveform") : "mic.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(recording ? Color(light: .white, dark: .black) : .primary)
-
-            Text(holdButtonTitle)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(recording ? Color(light: .white, dark: .black) : .primary)
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: controlHeight)
-        .background(
-            holdSurfaceFill(recording: recording, cancelling: cancelling),
-            in: .rect(cornerRadius: innerRadius)
+    private var draftInputArea: some View {
+        TextField(
+            speechRecognitionEnabled ? "发消息或长按说话..." : "发消息...",
+            text: $draftText,
+            axis: .vertical
         )
-        .contentShape(.rect(cornerRadius: innerRadius))
-        .scaleEffect(recording ? 0.985 : 1.0)
-        .animation(.spring(response: 0.2, dampingFraction: 0.8), value: recording)
-        .gesture(
-            DragGesture(minimumDistance: 0)
+        .textFieldStyle(.plain)
+        .font(.system(size: 15.5))
+        .foregroundStyle(AgyTheme.primaryText)
+        .lineLimit(1...5)
+        .focused($isTextFieldFocused)
+        .padding(.trailing, 4)
+        .padding(.vertical, 2)
+        .onSubmit {
+            if canSend {
+                submitDraft()
+            }
+        }
+        // 长按 320ms 自动关闭键盘激活快速语音填词，上滑取消，松手仅填入草稿
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.32)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                 .onChanged { value in
-                    if !voiceController.isRecording {
-                        pressStartFeedbackTrigger += 1
+                    guard speechRecognitionEnabled else { return }
+                    guard case .second(true, let dragOpt) = value else { return }
+                    if !isDraftLongPressRecording {
+                        isDraftLongPressRecording = true
+                        isTextFieldFocused = false
+                        AgyHaptics.medium()
                         Task {
-                            await voiceController.startHoldToTalk()
+                            await voiceController.startHoldToTalk(forceTextOnly: true)
                         }
-                    } else {
-                        let shouldCancel = value.translation.height < cancelSlideThreshold
-                        if voiceController.isCancellingBySlideUp != shouldCancel {
-                            voiceController.isCancellingBySlideUp = shouldCancel
-                        }
+                    } else if let drag = dragOpt {
+                        let shouldCancel = drag.translation.height < AppConstants.cancelSlideThreshold
+                        voiceController.updateCancellingBySlideUp(shouldCancel)
                     }
                 }
                 .onEnded { value in
-                    let cancelled = value.translation.height < cancelSlideThreshold
-                    if let recognized = voiceController.finishHoldToTalk(cancelled: cancelled) {
-                        releaseSendFeedbackTrigger += 1
-                        if appState.autoSendOnVoiceRelease {
-                            coordinator.sendMessageToRemote(recognized, autoSubmit: true)
-                        } else {
-                            draftText = recognized
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                isKeyboardMode = true
-                                isTextFieldFocused = true
-                            }
+                    guard isDraftLongPressRecording else { return }
+                    isDraftLongPressRecording = false
+                    var cancelled = voiceController.isCancellingBySlideUp
+                    if case .second(true, let dragOpt) = value, let drag = dragOpt {
+                        if drag.translation.height < AppConstants.cancelSlideThreshold {
+                            cancelled = true
                         }
-                    } else if cancelled {
-                        appState.showToast("已取消语音发送")
+                    }
+                    Task {
+                        if let captured = await voiceController.finishHoldToTalk(cancelled: cancelled) {
+                            if case .transcript(let text) = captured {
+                                draftText = VoiceInputController.appendTranscriptToDraft(draftText, recognizedText: text)
+                                AgyHaptics.success()
+                            }
+                        } else if let err = voiceController.errorMessage, !cancelled {
+                            appState.showToast(err)
+                        }
                     }
                 }
         )
     }
 
-    private func holdSurfaceFill(recording: Bool, cancelling: Bool) -> Color {
-        if !recording {
-            return Color.primary.opacity(0.05)
-        }
-        return cancelling ? Color.red : Color.primary
-    }
+    private var holdToTalkStrip: some View {
+        let active = voiceController.isRecording || isHoldBarRecording
+        let transcribing = voiceController.isTranscribing
+        let cancelling = voiceController.isCancellingBySlideUp
 
-    private var holdButtonTitle: String {
-        if !voiceController.isRecording {
+        let surfaceBg: Color = {
+            if active && cancelling { return AgyTheme.statusRed.opacity(0.16) }
+            if active || transcribing { return AgyTheme.brandAccentSoft }
+            return AgyTheme.glassInnerControl
+        }()
+
+        let title: String = {
+            if transcribing { return "正在离线转写..." }
+            if active && cancelling { return "松开取消发送" }
+            if active { return "松开发送 · 上滑取消" }
             return "按住 说话"
+        }()
+
+        return HStack(spacing: 8) {
+            Text(title)
+                .font(.system(size: 14.5, weight: .medium))
+                .foregroundStyle(active && cancelling ? AgyTheme.statusRed : AgyTheme.primaryText)
         }
-        return voiceController.isCancellingBySlideUp ? "松开取消发送" : "松开 立即发送"
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .background(surfaceBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [AgyTheme.glassHighlightEdge, AgyTheme.border],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.65
+                )
+        }
+        .padding(.trailing, 4)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !isHoldBarRecording {
+                        isHoldBarRecording = true
+                        AgyHaptics.medium()
+                        Task {
+                            await voiceController.startHoldToTalk(forceTextOnly: false)
+                        }
+                    } else {
+                        let shouldCancel = value.translation.height < AppConstants.cancelSlideThreshold
+                        voiceController.updateCancellingBySlideUp(shouldCancel)
+                    }
+                }
+                .onEnded { value in
+                    isHoldBarRecording = false
+                    let cancelled = value.translation.height < AppConstants.cancelSlideThreshold || voiceController.isCancellingBySlideUp
+                    Task {
+                        guard let captured = await voiceController.finishHoldToTalk(cancelled: cancelled) else {
+                            if let err = voiceController.errorMessage, !cancelled {
+                                appState.showToast(err)
+                            }
+                            return
+                        }
+                        switch captured {
+                        case .transcript(let text):
+                            if appState.autoSendOnVoiceRelease {
+                                submitText(text)
+                            } else {
+                                isVoiceHoldMode = false
+                                draftText = VoiceInputController.appendTranscriptToDraft(draftText, recognizedText: text)
+                                isTextFieldFocused = true
+                            }
+                        case .audioClip(let wavBytes, let durationSec, let fileName):
+                            if let rc = remoteController, isNativeActive {
+                                await rc.handleRecordedVoiceAudio(
+                                    wavBytes: wavBytes,
+                                    durationSec: durationSec,
+                                    fileName: fileName
+                                )
+                                onAfterSend()
+                            } else {
+                                appState.showToast("网页工作台暂不支持直发语音文件，请切换原生工作台")
+                            }
+                        }
+                    }
+                }
+        )
     }
 
-    private func submitDraftText() {
-        let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        coordinator.sendMessageToRemote(trimmed, autoSubmit: true)
-        draftText = ""
-        releaseSendFeedbackTrigger += 1
-    }
+    // MARK: - 3. WorkBuddy 底部统一工具行（左：声波/键盘 + 模型选择；右：+ 附件 + 发送/停止）
 
-    private func handleQuickCommand(_ cmd: QuickSlashCommand) {
-        if cmd.autoSubmit {
-            coordinator.sendMessageToRemote(cmd.commandText, autoSubmit: true)
-            releaseSendFeedbackTrigger += 1
-        } else {
-            draftText = cmd.commandText
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                isKeyboardMode = true
-                isTextFieldFocused = true
+    private var bottomToolbarRow: some View {
+        HStack(spacing: 6) {
+            // 左 1：声波 / 键盘模式切换（轻通透圆钮，无实心灰底）
+            Button {
+                AgyHaptics.light()
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                    isVoiceHoldMode.toggle()
+                    isTextFieldFocused = !isVoiceHoldMode
+                }
+            } label: {
+                Image(systemName: isVoiceHoldMode ? "keyboard" : "waveform")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(AgyTheme.secondaryText)
+                    .frame(width: 34, height: 34)
+                    .background(AgyTheme.glassInnerControl, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(AgyTheme.glassHighlightEdge.opacity(0.4), lineWidth: 0.5)
+                    }
             }
+            .buttonStyle(SubtleScaleButtonStyle())
+            .accessibilityLabel(isVoiceHoldMode ? "切换为键盘输入" : "切换为按住说话")
+
+            // 左 2：嵌入式模型选择微胶囊
+            Button {
+                AgyHaptics.light()
+                isTextFieldFocused = false
+                if !isNativeActive {
+                    coordinator.refreshModelOptions()
+                }
+                onOpenModelPicker()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(AgyTheme.brandAccent)
+                    Text(modelBadgeText)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AgyTheme.secondaryText)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(AgyTheme.tertiaryText)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(AgyTheme.glassInnerControl, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(AgyTheme.border.opacity(0.6), lineWidth: 0.55)
+                }
+            }
+            .buttonStyle(SubtleScaleButtonStyle())
+
+            Spacer(minLength: 4)
+
+            // 右 2：「+」添加附件入口
+            Button {
+                AgyHaptics.light()
+                isTextFieldFocused = false
+                if isNativeActive {
+                    onOpenAttachmentPicker()
+                } else {
+                    coordinator.triggerAttachmentPicker()
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(AgyTheme.secondaryText)
+                    .frame(width: 34, height: 34)
+                    .background(AgyTheme.glassInnerControl, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(AgyTheme.glassHighlightEdge.opacity(0.4), lineWidth: 0.5)
+                    }
+            }
+            .buttonStyle(SubtleScaleButtonStyle())
+            .accessibilityLabel("添加图片或文件")
+
+            // 右 1：强调光泽主行动按钮（停止生成 / 发送）
+            trailingActionButton
         }
     }
 
-    private func pasteFromClipboard() {
-        #if canImport(UIKit)
-        let clipboardText = UIPasteboard.general.string
-        #elseif canImport(AppKit)
-        let clipboardText = NSPasteboard.general.string(forType: .string)
-        #else
-        let clipboardText: String? = nil
-        #endif
-
-        guard let str = clipboardText, !str.isEmpty else {
-            appState.showToast("剪贴板为空")
-            return
+    @ViewBuilder
+    private var trailingActionButton: some View {
+        if !canSend, let rc = remoteController, isNativeActive, rc.isRunning {
+            Button {
+                AgyHaptics.medium()
+                Task { await rc.cancelGeneration() }
+            } label: {
+                Image(systemName: "stop.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(AgyTheme.statusRed.gradient, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(.white.opacity(0.32), lineWidth: 0.6)
+                    }
+                    .shadow(color: AgyTheme.statusRed.opacity(0.28), radius: 7, y: 3)
+            }
+            .buttonStyle(SubtleScaleButtonStyle())
+            .accessibilityLabel("停止生成")
+        } else {
+            let sending = (remoteController?.isSending ?? false) && isNativeActive
+            let enabled = canSend && !sending
+            Button {
+                submitDraft()
+            } label: {
+                Group {
+                    if sending {
+                        AgentLoadingIndicator(size: 14, color: AgyTheme.onAccentText)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(enabled ? AgyTheme.onAccentText : AgyTheme.tertiaryText)
+                    }
+                }
+                .frame(width: 36, height: 36)
+                .background(
+                    enabled ? AgyTheme.accentFill : AgyTheme.glassInnerControl,
+                    in: Circle()
+                )
+                .overlay {
+                    Circle().strokeBorder(
+                        enabled ? .white.opacity(0.24) : AgyTheme.glassHighlightEdge.opacity(0.35),
+                        lineWidth: 0.6
+                    )
+                }
+                .shadow(color: enabled ? AgyTheme.glassShadow : .clear, radius: 6, y: 3)
+            }
+            .buttonStyle(SubtleScaleButtonStyle())
+            .disabled(!enabled)
+            .accessibilityLabel("发送消息")
         }
-        draftText = draftText.isEmpty ? str : "\(draftText)\n\(str)"
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-            isKeyboardMode = true
-            isTextFieldFocused = true
+    }
+
+    // MARK: - 提交消息
+
+    private func submitDraft() {
+        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || attachmentCount > 0 else { return }
+        draftText = ""
+        submitText(text)
+    }
+
+    private func submitText(_ text: String) {
+        AgyHaptics.success()
+        if let rc = remoteController, isNativeActive {
+            Task {
+                let ok = await rc.sendMessage(text)
+                if ok {
+                    onAfterSend()
+                }
+            }
+        } else {
+            coordinator.sendMessageToRemote(text, autoSubmit: true)
+            onAfterSend()
         }
     }
 }
 
-extension Color {
-    init(light: Color, dark: Color) {
-        #if canImport(UIKit)
-        self.init(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
-        })
-        #elseif canImport(AppKit)
-        self.init(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return isDark ? NSColor(dark) : NSColor(light)
-        })
-        #endif
-    }
-}
-
-struct SubtleScaleButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+private extension Color {
+    func copyAlpha(_ alpha: Double) -> Color {
+        self.opacity(alpha)
     }
 }
